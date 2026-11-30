@@ -4,6 +4,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ACCION_RECHAZO_AUTOMATICO } from "@/lib/medicos/rechazo-identidad";
+import { ACCIONES_QUE_FRENAN } from "@/lib/medicos/aprobacion-automatica";
 import LinkNav from "@/components/ui/LinkNav";
 import AppNavbar from "@/components/AppNavbar";
 import DashboardMedicoProvider from "./DashboardMedicoProvider";
@@ -502,6 +504,24 @@ export default async function DashboardPage({
   // RENDER: MÉDICO
   // ═══════════════════════════════════════
   if (role === "medico" && medico && !medico.verificado) {
+    // Rechazada por el sistema a los 30 días sin completar la identidad
+    // (30/11/2026): se le sigue ofreciendo la verificación y, si la completa, se
+    // aprueba sola. Una decisión del equipo (rechazo o suspensión) no: esa
+    // pantalla queda como estaba. Ante un error de lectura, la de siempre.
+    let rechazoPorIdentidad = false;
+    if (medico.estado_registro === "rechazado" && !identidadHabilitada(medico)) {
+      const { data: historial, error: errHistorial } = await createAdminClient()
+        .from("admin_audit_log")
+        .select("accion")
+        .eq("recurso_tipo", "medico")
+        .eq("recurso_id", medico.id)
+        .in("accion", [ACCION_RECHAZO_AUTOMATICO, ...ACCIONES_QUE_FRENAN]);
+      if (errHistorial) console.error("[dashboard] no se pudo leer el historial de la ficha:", errHistorial.message);
+      const acciones = (historial ?? []).map((h: { accion: string }) => h.accion);
+      rechazoPorIdentidad =
+        acciones.includes(ACCION_RECHAZO_AUTOMATICO) &&
+        !acciones.some((a) => (ACCIONES_QUE_FRENAN as readonly string[]).includes(a));
+    }
     return (
       <>
         <PantallaVerificacion
@@ -513,7 +533,8 @@ export default async function DashboardPage({
           numeroMatricula={medico.numero_matricula}
           fotoCredencialUrl={medico.foto_credencial_url}
           userId={user.id}
-          identidadPendiente={medico.estado_registro === "pendiente_revision" && !identidadHabilitada(medico)}
+          identidadPendiente={(medico.estado_registro === "pendiente_revision" || rechazoPorIdentidad) && !identidadHabilitada(medico)}
+          rechazoPorIdentidad={rechazoPorIdentidad}
         />
         <CampanaMedico flotante />
       </>

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { MOTIVO_DNI_NO_COINCIDE } from "@/lib/medicos/matricula-refeps";
 import { identidadHabilitada } from "@/lib/perfil-medico";
 import PantallaIdentidad from "@/app/dashboard/PantallaIdentidad";
 
@@ -44,6 +45,7 @@ export default async function IdentidadPage({
       userId={user.id}
       // Solo el booleano: el texto del motivo es del equipo y no baja al navegador.
       revisionDeDocto={!!medico.identidad_revision_motivo}
+      documentoNoCoincide={medico.identidad_revision_motivo === MOTIVO_DNI_NO_COINCIDE}
     />
   );
 }

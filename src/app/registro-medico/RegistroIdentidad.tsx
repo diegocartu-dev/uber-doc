@@ -18,13 +18,13 @@ type Fase = "intro" | "completo" | "rechazada";
 // REGLA DE ORO (spec 14/07): ninguna pantalla del registro espera a un proveedor
 // externo. Volver del escaneo = registro completo, AL INSTANTE, sin spinner. El
 // resultado fino de Didit viaja por atrás al panel del admin.
-function faseInicial(diditStatus: string | null, yaHabilitado: boolean, recienVolvio: boolean, revisionDeDocto: boolean): Fase {
+function faseInicial(diditStatus: string | null, yaHabilitado: boolean, recienVolvio: boolean, revisionDeDocto: boolean, documentoNoCoincide: boolean): Fase {
   if (yaHabilitado) return "completo";
   if (recienVolvio) return "completo"; // acaba de volver del escaneo → completo
   // Lo que Didit no aprobó solo (rechazo, revisión, duda) se hace de nuevo
   // (16/11/2026, lib/medicos/estado-identidad.ts): antes el "In Review" real de
   // Didit mostraba «registro completo» y no había cómo repetirla.
-  const paso = pasoIdentidad({ habilitada: false, diditStatus, revisionDeDocto });
+  const paso = pasoIdentidad({ habilitada: false, diditStatus, revisionDeDocto, documentoNoCoincide });
   if (paso === "repetir") return "rechazada";
   if (paso === "procesando" || paso === "cruce_en_revision") return "completo";
   const s = diditStatus ?? "Not Started";
@@ -39,6 +39,8 @@ interface Props {
   recienVolvio: boolean;
   /** El "In Review" lo puso Docto (identidad aprobada, cruce sin cerrar), no Didit. */
   revisionDeDocto: boolean;
+  /** La hizo con un documento que no es el DNI de su ficha: la repite con su DNI (30/11). */
+  documentoNoCoincide?: boolean;
 }
 
 // Respec Sofía 20/07: la pantalla anterior ponía la burocracia antes que la
@@ -48,8 +50,8 @@ interface Props {
 // legal compacto expandible, y preparación explícita para los 2 pasos de Didit.
 // Criterio de aceptación: en un iPhone SE se ve título + pasos + consentimiento
 // con su casilla + CTA sin scrollear.
-export default function RegistroIdentidad({ diditStatus, yaHabilitado, recienVolvio, revisionDeDocto }: Props) {
-  const [fase, setFase] = useState<Fase>(() => faseInicial(diditStatus, yaHabilitado, recienVolvio, revisionDeDocto));
+export default function RegistroIdentidad({ diditStatus, yaHabilitado, recienVolvio, revisionDeDocto, documentoNoCoincide = false }: Props) {
+  const [fase, setFase] = useState<Fase>(() => faseInicial(diditStatus, yaHabilitado, recienVolvio, revisionDeDocto, documentoNoCoincide));
   const [aceptado, setAceptado] = useState(false);
   const [guardActiva, setGuardActiva] = useState(false);
   const [cargando, setCargando] = useState(false);
@@ -176,8 +178,9 @@ export default function RegistroIdentidad({ diditStatus, yaHabilitado, recienVol
         </span>
         <h2 className="text-xl font-semibold text-gray-900">Tenemos que repetir tu verificación</h2>
         <p className="mt-2 text-sm leading-relaxed text-gray-600">
-          La foto del DNI o la selfie no salieron bien. Suele resolverse con buena
-          luz y el documento sin reflejos.
+          {documentoNoCoincide
+            ? "La verificación que hiciste no corresponde al DNI con el que te registraste. Tiene que hacerse con tu DNI argentino, el mismo número que figura en el registro nacional de profesionales."
+            : "La foto del DNI o la selfie no salieron bien. Suele resolverse con buena luz y el documento sin reflejos."}
         </p>
         <button
           onClick={() => iniciarVerificacion(false)}

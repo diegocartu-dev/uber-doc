@@ -16,6 +16,8 @@ import {
   decidirAprobacionAutomatica,
   type FichaAprobacion,
 } from "./aprobacion-automatica";
+import { ACCION_RECHAZO_AUTOMATICO } from "./rechazo-identidad";
+import { ACCION_APROBAR_EN_LOG } from "./plazo-identidad";
 
 const EN_VERDE: FichaAprobacion = {
   estado_registro: "pendiente_revision",
@@ -116,7 +118,9 @@ function baseFalsa(
         ? v !== null && fila[col] === v
         : op === "gte"
           ? typeof fila[col] === "string" && Date.parse(fila[col] as string) >= Date.parse(v as string)
-          : true
+          : op === "in"
+            ? Array.isArray(v) && v.includes(fila[col])
+            : true
     );
   const cliente = {
     from(tabla: string) {
@@ -315,4 +319,50 @@ test("el barrido no empieza una ficha pasado su plazo, ni mira cuentas de prueba
   const vieja = baseFalsa({ ...EN_VERDE, identidad_validada_at: "2026-08-20T12:00:00+00:00" });
   assert.deepEqual(await aprobarPendientesEnVerde(vieja.cliente, {}, conBienvenida().deps), { revisadas: 0, aprobadas: 0 });
   assert.equal(vieja.fila.estado_registro, "pendiente_revision");
+});
+
+// ─── La rechazada por el sistema (30/11/2026) ────────────────────────────────
+
+test("la que rechazó el sistema por no completar la identidad se aprueba sola si después la completa", () => {
+  const rechazada = { ...EN_VERDE, estado_registro: "rechazado" };
+  assert.deepEqual(decidirAprobacionAutomatica(rechazada, [ACCION_RECHAZO_AUTOMATICO]), { aprobar: true });
+  // Sin ese rechazo en el historial, una rechazada es una decisión de una persona.
+  assert.deepEqual(decidirAprobacionAutomatica(rechazada, []), { aprobar: false, motivo: "no_esta_en_revision" });
+  // Si además el equipo la rechazó o la suspendió, se aprueba a mano.
+  for (const accion of ACCIONES_QUE_FRENAN) {
+    assert.deepEqual(decidirAprobacionAutomatica(rechazada, [ACCION_RECHAZO_AUTOMATICO, accion]), {
+      aprobar: false,
+      motivo: "decision_previa_del_equipo",
+    });
+  }
+  // Una suspendida no vuelve sola, tenga lo que tenga en el historial.
+  assert.deepEqual(decidirAprobacionAutomatica({ ...EN_VERDE, estado_registro: "suspendido" }, [ACCION_RECHAZO_AUTOMATICO]), {
+    aprobar: false,
+    motivo: "no_esta_en_revision",
+  });
+});
+
+test("aprueba a la rechazada por el sistema con la condición de que siga rechazada", async () => {
+  const { cliente, fila, llamadas } = baseFalsa({ ...EN_VERDE, estado_registro: "rechazado" }, { historial: [ACCION_RECHAZO_AUTOMATICO] });
+  const { enviadas, deps } = conBienvenida();
+  const r = await aprobarSiCorresponde(cliente, "m1", deps);
+  assert.deepEqual(r, { aprobado: true, bienvenida: true });
+  assert.equal(fila.estado_registro, "aprobado");
+  assert.deepEqual(enviadas, ["m1"]);
+  const update = llamadas.find((l) => l.tabla === "medicos" && l.op === "update");
+  const condiciones = Object.fromEntries((update?.filtros ?? []).map(([, col, v]) => [col, v]));
+  assert.equal(condiciones.estado_registro, "rechazado");
+});
+
+test("a la rechazada por el equipo no la toca", async () => {
+  const { cliente, fila } = baseFalsa({ ...EN_VERDE, estado_registro: "rechazado" }, { historial: ["rechazar_medico"] });
+  const { enviadas, deps } = conBienvenida();
+  const r = await aprobarSiCorresponde(cliente, "m1", deps);
+  assert.deepEqual(r, { aprobado: false, motivo: "no_esta_en_revision" });
+  assert.equal(fila.estado_registro, "rechazado");
+  assert.deepEqual(enviadas, []);
+});
+
+test("el plazo de identidad mira la misma palabra de aprobación que escribe el panel", () => {
+  assert.equal(ACCION_APROBAR_EN_LOG, ACCION_APROBAR);
 });

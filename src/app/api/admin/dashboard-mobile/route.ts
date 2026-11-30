@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/admin-auth";
 import { getAllFlags } from "@/lib/feature-flags";
+import { contarPendientesDelEquipo } from "@/lib/medicos/pendientes-equipo";
 
 function getHoyAR(): string {
   const ar = new Date(
@@ -28,16 +29,12 @@ export async function GET() {
   const hace2h = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
   const [
-    { count: medicosPendientes },
+    medicosPendientes,
     { count: alertasPendientes },
     { count: consultasHuerfanas },
     flags,
   ] = await Promise.all([
-    admin
-      .from("medicos")
-      .select("id", { count: "exact", head: true })
-      .eq("estado_registro", "pendiente_revision")
-      .eq("es_cuenta_test", false),
+    contarPendientesDelEquipo(admin),
     admin
       .from("alertas_admin")
       .select("id", { count: "exact", head: true })

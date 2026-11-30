@@ -50,6 +50,10 @@ interface Props {
   // puerta, quien dejó el registro a la mitad no tenía cómo volver a la
   // validación (13/11/2026): esta pantalla solo le decía que esperara.
   identidadPendiente?: boolean;
+  // Rechazada por el SISTEMA a los 30 días sin completar la identidad
+  // (30/11/2026): lo que falta sigue siendo suyo, y si lo completa se aprueba
+  // sola. Se le dice qué falta en lugar de «no pudimos verificar tu matrícula».
+  rechazoPorIdentidad?: boolean;
 }
 
 export default function PantallaVerificacion({
@@ -62,6 +66,7 @@ export default function PantallaVerificacion({
   fotoCredencialUrl,
   userId,
   identidadPendiente = false,
+  rechazoPorIdentidad = false,
 }: Props) {
   const router = useRouter();
   const estado = estadoConfig[estadoRegistro as keyof typeof estadoConfig] ?? estadoConfig.pendiente_revision;
@@ -172,7 +177,11 @@ export default function PantallaVerificacion({
           <IconComponent size={28} strokeWidth={1.75} style={{ color: estado.color }} />
         </div>
         <h2 className="text-xl font-semibold text-gray-900">{estado.titulo}</h2>
-        <p className="mt-3 text-sm leading-relaxed text-gray-500">{estado.desc}</p>
+        <p className="mt-3 text-sm leading-relaxed text-gray-500">
+          {estadoRegistro === "rechazado" && rechazoPorIdentidad
+            ? "Para terminar tu registro falta la verificación de identidad: se hace desde tu cuenta, con tu DNI y la cámara del teléfono o la computadora."
+            : estado.desc}
+        </p>
 
         {/* Antes era un `mailto:`: en un celular sin cliente de correo
             configurado no hacía nada y el médico quedaba sin canal. */}

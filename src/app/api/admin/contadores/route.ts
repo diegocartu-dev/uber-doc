@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/admin-auth";
+import { contarPendientesDelEquipo } from "@/lib/medicos/pendientes-equipo";
 
 /**
  * Los números de los globitos rojos del menú lateral.
@@ -32,12 +33,8 @@ export async function GET() {
   }
 
   const admin = createAdminClient();
-  const [{ count: medicos }, { count: alertas }] = await Promise.all([
-    admin
-      .from("medicos")
-      .select("id", { count: "exact", head: true })
-      .eq("estado_registro", "pendiente_revision")
-      .eq("es_cuenta_test", false),
+  const [medicos, { count: alertas }] = await Promise.all([
+    contarPendientesDelEquipo(admin),
     admin.from("alertas_admin").select("id", { count: "exact", head: true }).eq("estado", "pendiente"),
   ]);
 
