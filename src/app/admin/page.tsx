@@ -9,6 +9,7 @@ import { setsDeTest, esTest } from "@/lib/insights/filtro-test";
 import { soloActividadReal } from "@/lib/insights/reservas";
 import { fechaAR, medianocheARenUTC } from "@/lib/insights/fechas";
 import { cargarAtenciones, cargarAhora, resumirDia, resumirRango } from "@/lib/consultas/que-paso";
+import { contarPendientesDelEquipo } from "@/lib/medicos/pendientes-equipo";
 
 function isMobileUA(ua: string): boolean {
   return /Mobile|Android|iPhone|iPad/i.test(ua);
@@ -47,7 +48,7 @@ export default async function AdminDashboardPage({
     { count: totalPacientes },
     { data: consHoyRows },
     { data: turnosHoyRows },
-    { count: pendingMedicos },
+    pendingMedicos,
     { count: pendingAlertas },
     atenciones7,
     ahora,
@@ -61,7 +62,7 @@ export default async function AdminDashboardPage({
     admin.from("pacientes").select("id", { count: "exact", head: true }).eq("es_cuenta_test", false),
     admin.from("consultas").select("id, estado, medico_id, paciente_id").gte("created_at", medianocheARenUTC(hoy)),
     admin.from("turnos").select("id, estado, medico_id, paciente_id, reservado_hasta, mp_status").eq("fecha", hoy),
-    admin.from("medicos").select("id", { count: "exact", head: true }).eq("estado_registro", "pendiente_revision").eq("es_cuenta_test", false),
+    contarPendientesDelEquipo(admin),
     admin.from("alertas_admin").select("id", { count: "exact", head: true }).eq("estado", "pendiente"),
     // «Qué pasó»: cada atención de los últimos 7 días con su desenlace (la fila
     // del Historial) y lo que está pasando ahora. Reemplaza los contadores

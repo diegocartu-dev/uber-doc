@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { MOTIVO_DNI_NO_COINCIDE } from "@/lib/medicos/matricula-refeps";
 import RegistroIdentidad from "../RegistroIdentidad";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export default async function RegistroIdentidadPage({
     <RegistroIdentidad
       diditStatus={medico.didit_status}
       revisionDeDocto={!!medico.identidad_revision_motivo}
+      documentoNoCoincide={medico.identidad_revision_motivo === MOTIVO_DNI_NO_COINCIDE}
       yaHabilitado={!!medico.identidad_validada || !!medico.biometria_exenta}
       // El callback ?identidad=verificada solo cuenta si HAY una sesión Didit real:
       // una URL vieja del historial (o un typo) no puede fabricar un "completo"

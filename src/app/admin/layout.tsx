@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/admin-auth";
 import { esInstitucional } from "@/lib/instancia";
 import AdminShell from "./AdminShell";
+import { contarPendientesDelEquipo } from "@/lib/medicos/pendientes-equipo";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient();
@@ -17,8 +18,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   const admin = createAdminClient();
 
-  const [{ count: pendingMedicos }, { count: pendingAlertas }] = await Promise.all([
-    admin.from("medicos").select("id", { count: "exact", head: true }).eq("estado_registro", "pendiente_revision").eq("es_cuenta_test", false),
+  const [pendingMedicos, { count: pendingAlertas }] = await Promise.all([
+    contarPendientesDelEquipo(admin),
     admin.from("alertas_admin").select("id", { count: "exact", head: true }).eq("estado", "pendiente"),
   ]);
 

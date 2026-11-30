@@ -14,6 +14,8 @@ import {
   type MatriculaDeclarada,
 } from "@/lib/medicos/matricula-refeps";
 import { moverSlugSiNuncaSeAprobo } from "@/lib/medicos/slug-matricula";
+import { avisarQueRepita } from "@/lib/medicos/aviso-identidad";
+import { devolverARevisionSiLaRechazoElSistema } from "@/lib/medicos/rechazo-identidad";
 
 // ─── Reconciliación de identidad biométrica (Didit) ──────────────────────────
 // ÚNICA fuente de verdad del control anti-suplantación. La usan TRES caminos:
@@ -326,7 +328,8 @@ async function marcarEnRevision(
   admin: SupabaseClient,
   medico: MedicoIdentidad,
   motivo: string,
-  alertar: boolean
+  alertar: boolean,
+  sesion?: string
 ): Promise<void> {
   await admin
     .from("medicos")
@@ -334,12 +337,31 @@ async function marcarEnRevision(
     .eq("id", medico.id)
     .eq("identidad_validada", false);
 
+  // Una ficha que rechazó el sistema por no completar la identidad y ahora
+  // queda con un cruce que es del equipo vuelve a revisión, para que aparezca
+  // en «Pendientes» (rechazo-identidad.ts). El documento que no coincide no:
+  // ese lo repite el profesional.
+  if (motivo !== MOTIVO_DNI_NO_COINCIDE) await devolverARevisionSiLaRechazoElSistema(admin, medico.id);
+
   if (!alertar || medico.didit_status === "In Review") return;
   const nombre = medico.nombre_completo ?? `médico ${medico.id}`;
+
+  // El documento no es el DNI de la ficha (un documento extranjero, o el de otra
+  // persona): no es trabajo del equipo (Diego, 30/11/2026). El profesional la
+  // repite con su DNI (estado-identidad.ts) y se le escribe. Al equipo le llega
+  // algo solo si ese mail no salió.
+  if (motivo === MOTIVO_DNI_NO_COINCIDE) {
+    const aviso = await avisarQueRepita(admin, medico.id, sesion ?? "sin-sesion", "Approved");
+    if (aviso.avisado) return;
+    await sendDoctoAlert(
+      `🟡 Identidad de ${nombre}: verificó con un documento que no es el de su ficha`,
+      `${nombre} hizo la verificación con un documento cuyo número no es el DNI con el que se registró. Tiene que repetirla con su DNI: su pantalla ya se lo pide, pero el mail que se lo avisa no salió (la ficha no está en revisión, o el envío falló).\n\n¿Tenés que hacer algo? No hace falta. Si querés apurarlo, avisale vos.\n\n———\nDetalle técnico (para Claude): medico_id=${medico.id}.`
+    );
+    return;
+  }
+
   const queHacer =
-    motivo === MOTIVO_DNI_NO_COINCIDE
-      ? "entrá al panel de médicos y compará el DNI de la ficha con el del documento de la credencial. Si el de la ficha está mal tipeado, hay que corregirlo; el sistema vuelve a cruzar en la próxima pasada."
-      : "entrá al panel de médicos y mirá la credencial y las matrículas que REFEPS tiene para esa persona. Si la correcta es una de esas, elegila con «Usar esta» y la identidad queda validada en el momento.";
+    "entrá al panel de médicos y mirá la credencial y las matrículas que REFEPS tiene para esa persona. Si la correcta es una de esas, elegila con «Usar esta» y la identidad queda validada en el momento.";
   await sendDoctoAlert(
     `🟠 Identidad de ${nombre}: necesita TU revisión`,
     `${nombre} completó la verificación biométrica y Didit la APROBÓ — la persona es quien dice ser. Pero el cruce automático no cierra:\n\n${motivo}\n\n¿Tenés que hacer algo? Sí: ${queHacer} Este caso no se pudo resolver solo. Nadie más va a revisarlo: es tuyo.\n\n———\nDetalle técnico (para Claude): medico_id=${medico.id}.`
@@ -356,12 +378,12 @@ export async function aplicarDecisionAprobada(
   admin: SupabaseClient,
   medico: MedicoIdentidad,
   dniDidit: string,
-  opciones: { refeps?: ResultadoREFEPS; alertar: boolean }
+  opciones: { refeps?: ResultadoREFEPS; alertar: boolean; sesion?: string }
 ): Promise<ResultadoReconciliacion> {
   const diditStatus = "Approved";
   const dniCoincide = !!dniDidit && soloDigitos(medico.dni) === dniDidit;
   if (!dniCoincide) {
-    await marcarEnRevision(admin, medico, MOTIVO_DNI_NO_COINCIDE, opciones.alertar);
+    await marcarEnRevision(admin, medico, MOTIVO_DNI_NO_COINCIDE, opciones.alertar, opciones.sesion);
     return { outcome: "en_revision", diditStatus: "In Review", motivo: "dni_no_coincide" };
   }
 
@@ -442,35 +464,41 @@ export async function reconciliarIdentidad(
 
   // 3. Si Didit aprobó, cruce anti-suplantación.
   if (decisionStatus === "Approved") {
-    return aplicarDecisionAprobada(admin, medico, dniDidit, { alertar: true });
+    return aplicarDecisionAprobada(admin, medico, dniDidit, { alertar: true, sesion: sessionId });
   }
 
   // 4. Estado no-aprobado (In Progress, Declined, Expired…) → solo registramos,
-  //    con dos alertas de transición al admin (nunca repetidas por corrida):
-  //    - "In Review" REAL de Didit: no la aprobó sola. El profesional la hace
-  //      de nuevo (16/11/2026); antes se decidía a mano en la consola de Didit.
-  //    - "Declined": el verificador rechazó — revisar el caso en el panel.
+  //    y si Didit no la aprobó ("In Review" real o "Declined") el profesional
+  //    la hace de nuevo (16/11/2026): se le avisa a él, y al equipo solo cuando
+  //    no se le pudo avisar o cuando vuelve a fallar. Siempre en la transición,
+  //    nunca en cada corrida.
   //    El motivo de un In Review sintético anterior se limpia: ya no aplica (si
   //    quedara, el panel confundiría un In Review real de Didit con uno nuestro).
   await admin
     .from("medicos")
     .update({ didit_status: decisionStatus, identidad_revision_motivo: null })
     .eq("id", medico.id);
-  if (decisionStatus !== medico.didit_status) {
+  const noAprobada = decisionStatus === "In Review" || decisionStatus === "Declined";
+  if (noAprobada && decisionStatus !== medico.didit_status) {
     const nombre = medico.nombre_completo ?? `médico ${medico.id}`;
-    if (decisionStatus === "In Review") {
-      // Desde el 16/11/2026 lo que Didit no aprueba solo se hace de nuevo: la
-      // pantalla del profesional ya se lo pide (lib/medicos/estado-identidad.ts)
-      // y nadie tiene que decidirlo en la consola. Este aviso queda mientras el
-      // profesional no reciba un mail que se lo diga: sin él, solo se entera si entra.
+    // Al profesional en revisión se le escribe para que la haga de nuevo
+    // (lib/medicos/aviso-identidad.ts). Si el mail le salió, no hay nada que
+    // hacer de nuestro lado y no suena, aunque sea su segundo intento: una
+    // verificación que no sale es del profesional, y a los 30 días sin
+    // completarla la ficha se rechaza sola (Diego, 30/11/2026). Suena solo si
+    // no se le pudo avisar (aprobados, o el mail no salió).
+    const aviso = await avisarQueRepita(admin, medico.id, sessionId, decisionStatus);
+    if (aviso.avisado) {
+      // Nada más: el profesional ya sabe qué hacer.
+    } else if (!aviso.avisado && decisionStatus === "In Review") {
       await sendDoctoAlert(
         `🟡 Identidad de ${nombre}: Didit no la aprobó y tiene que repetirla`,
-        `${nombre} completó la verificación y Didit la dejó "In Review": encontró algo que no cierra solo (foto dudosa, documento difícil de leer, datos que no coinciden).\n\n¿Tenés que hacer algo? No hace falta decidir nada en Didit: cuando entre a su cuenta, Docto le pide que haga la verificación de nuevo, y si sale bien sigue todo solo. Lo que todavía no recibe es un mail que le diga que tiene que repetirla: si no vuelve a entrar, puede no enterarse. Si querés apurarlo, avisale vos.\n\n———\nDetalle técnico (para Claude): medico_id=${medico.id}, didit_status=In Review (real, reportado por Didit).`
+        `${nombre} completó la verificación y Didit la dejó "In Review": encontró algo que no cierra solo (foto dudosa, documento difícil de leer, datos que no coinciden).\n\n¿Tenés que hacer algo? No hace falta decidir nada en Didit: cuando entre a su cuenta, Docto le pide que haga la verificación de nuevo, y si sale bien sigue todo solo. A este profesional no le salió el mail que se lo avisa (no está en revisión, o el envío falló): si no vuelve a entrar, puede no enterarse. Si querés apurarlo, avisale vos.\n\n———\nDetalle técnico (para Claude): medico_id=${medico.id}, didit_status=In Review (real, reportado por Didit).`
       );
-    } else if (decisionStatus === "Declined") {
+    } else if (!aviso.avisado) {
       await sendDoctoAlert(
         `🔴 Identidad de ${nombre}: RECHAZADA por el verificador`,
-        `Didit no pudo confirmar que ${nombre} sea quien dice ser (documento ilegible, selfie que no coincide, o intento de suplantación).\n\n¿Tenés que hacer algo? Sí, cuando puedas: mirá el caso en el panel de médicos (badge rojo) y la credencial. El médico ya ve en su pantalla la opción de reintentar con mejores fotos; si insiste en fallar, es señal de alerta real.\n\n———\nDetalle técnico (para Claude): medico_id=${medico.id}, didit_status=Declined.`
+        `Didit no pudo confirmar que ${nombre} sea quien dice ser (documento ilegible, selfie que no coincide, o intento de suplantación).\n\n¿Tenés que hacer algo? No hace falta: su pantalla ya le ofrece repetir la verificación. A este profesional no le salió el mail que se lo avisa (no está en revisión, o el envío falló). Si querés apurarlo, avisale vos.\n\n———\nDetalle técnico (para Claude): medico_id=${medico.id}, didit_status=Declined.`
       );
     }
   }

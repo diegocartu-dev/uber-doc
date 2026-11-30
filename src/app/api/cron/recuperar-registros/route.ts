@@ -6,6 +6,7 @@ import { sendDoctoAlert } from "@/lib/alertas";
 import { withCron } from "@/lib/cron-guard";
 import { cortarSiInstitucional } from "@/lib/institucional/capa-c";
 import { duracionHumana } from "@/lib/crons-meta";
+import { esperaAlProfesional, pasoIdentidadDeFicha } from "@/lib/medicos/estado-identidad";
 
 /**
  * Recupero de registros médicos abandonados + vigía de la cola de aprobación.
@@ -154,14 +155,16 @@ export const GET = withCron("recuperar-registros", async () => {
 
   const { data: pendientes, error: errPendientes } = await admin
     .from("medicos")
-    .select("nombre_completo, created_at")
+    .select("nombre_completo, created_at, identidad_validada, biometria_exenta, didit_status, identidad_revision_motivo")
     .eq("estado_registro", "pendiente_revision")
     .eq("es_cuenta_test", false)
     .lt("created_at", new Date(ahora - DIA_MS).toISOString())
     .order("created_at", { ascending: true });
   if (errPendientes) throw new Error(`medicos pendientes: ${errPendientes.message}`);
 
-  const colaVieja = pendientes ?? [];
+  // Lo que espera un paso del profesional no es trabajo del equipo (30/11/2026):
+  // se le escribe a él y a los 30 días se rechaza solo. (Este cron es solo B2C.)
+  const colaVieja = (pendientes ?? []).filter((m) => !esperaAlProfesional(pasoIdentidadDeFicha(m)));
   if (colaVieja.length > 0) {
     const lista = colaVieja
       .map(

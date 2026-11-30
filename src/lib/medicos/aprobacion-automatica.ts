@@ -21,6 +21,10 @@
 //   · REFEPS validado;
 //   · el equipo nunca la rechazó ni la suspendió. Lo que una persona decidió no
 //     lo deshace el sistema: esa ficha se aprueba a mano.
+//   · (30/11/2026) Una ficha que rechazó el SISTEMA por no completar la
+//     identidad en 30 días (rechazo-identidad.ts) cuenta como en revisión: si
+//     el profesional vuelve y la completa, se aprueba sola. Ese rechazo no lo
+//     decidió una persona.
 // Todo lo demás sigue como hasta hoy, con el botón «Aprobar» del panel.
 //
 // El registro crea la ficha recién con el formulario completo (credencial,
@@ -38,6 +42,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { esInstitucional } from "@/lib/instancia";
+import { ACCION_RECHAZO_AUTOMATICO } from "./rechazo-identidad";
 
 /**
  * Desde cuándo vale una identidad validada para aprobar sola: el cruce que
@@ -85,7 +90,9 @@ const no = (motivo: MotivoNoAprobar): Decision => ({ aprobar: false, motivo });
  * tiene para esa ficha (rechazos, suspensiones, aprobaciones).
  */
 export function decidirAprobacionAutomatica(ficha: FichaAprobacion, accionesPrevias: readonly string[]): Decision {
-  if (ficha.estado_registro !== "pendiente_revision") return no("no_esta_en_revision");
+  const rechazadaPorElSistema =
+    ficha.estado_registro === "rechazado" && accionesPrevias.includes(ACCION_RECHAZO_AUTOMATICO);
+  if (ficha.estado_registro !== "pendiente_revision" && !rechazadaPorElSistema) return no("no_esta_en_revision");
   if (ficha.es_cuenta_test === true) return no("cuenta_de_prueba");
   if (ficha.dado_de_baja === true) return no("se_dio_de_baja");
   if (ficha.profesion !== "medico") return no("otra_profesion");
@@ -151,7 +158,9 @@ export async function aprobarSiCorresponde(
       return { aprobado: false, motivo: "no_se_pudo_leer" };
     }
     // Primero lo que dice la ficha sola: la mayoría de las llamadas termina acá.
-    const previa = decidirAprobacionAutomatica(ficha, []);
+    // Una rechazada pasa este primer filtro como si la hubiera rechazado el
+    // sistema; el historial dice después si fue así.
+    const previa = decidirAprobacionAutomatica(ficha, ficha.estado_registro === "rechazado" ? [ACCION_RECHAZO_AUTOMATICO] : []);
     if (!previa.aprobar) return { aprobado: false, motivo: previa.motivo };
 
     // Si no se puede leer el historial, no se aprueba: no saber no es "nunca
@@ -161,7 +170,7 @@ export async function aprobarSiCorresponde(
       .select("accion")
       .eq("recurso_tipo", "medico")
       .eq("recurso_id", medicoId)
-      .in("accion", [ACCION_APROBAR, ...ACCIONES_QUE_FRENAN]);
+      .in("accion", [ACCION_APROBAR, ACCION_RECHAZO_AUTOMATICO, ...ACCIONES_QUE_FRENAN]);
     if (errHistorial || !historial) {
       console.error("[aprobacion-automatica] no se pudo leer el historial:", errHistorial?.message);
       return { aprobado: false, motivo: "no_se_pudo_leer" };
@@ -181,7 +190,7 @@ export async function aprobarSiCorresponde(
         verificado_por: APROBADO_POR_SISTEMA,
       })
       .eq("id", medicoId)
-      .eq("estado_registro", "pendiente_revision")
+      .eq("estado_registro", ficha.estado_registro as string)
       .eq("profesion", "medico")
       .eq("dado_de_baja", false)
       .eq("identidad_validada", true)
@@ -274,7 +283,9 @@ export async function aprobarPendientesEnVerde(
   const { data, error } = await admin
     .from("medicos")
     .select("id, es_cuenta_test")
-    .eq("estado_registro", "pendiente_revision")
+    // "rechazado": la que rechazó el sistema y después completó la identidad
+    // (30/11/2026). La que rechazó el equipo la descarta la regla.
+    .in("estado_registro", ["pendiente_revision", "rechazado"])
     .eq("profesion", "medico")
     .eq("dado_de_baja", false)
     .eq("identidad_validada", true)

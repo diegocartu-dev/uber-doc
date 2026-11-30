@@ -22,7 +22,7 @@ import { profesionDe } from "@/lib/refeps/profesion";
 import { esSiteArgentino, paisDeSite } from "@/lib/mp-site";
 import { fechaAR, fechaARdeISO } from "@/lib/insights/fechas";
 import { nombreCategoria } from "@/lib/categorias";
-import { pasoIdentidadDeFicha } from "@/lib/medicos/estado-identidad";
+import { esperaAlProfesional, pasoIdentidadDeFicha } from "@/lib/medicos/estado-identidad";
 
 interface Medico {
   id: string;
@@ -79,21 +79,38 @@ function etiquetaCategoria(m: Pick<Medico, "categoria">, comisiones: { founder: 
   return m.categoria ? `${nombreCategoria(m.categoria)} · ${comisiones.tradicional}%` : "—";
 }
 
-type Tab = "pendiente_revision" | "aprobado" | "rechazado" | "suspendido";
+type Tab = "pendiente_revision" | "le_falta_un_paso" | "aprobado" | "rechazado" | "suspendido";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "pendiente_revision", label: "Pendientes" },
+  { key: "le_falta_un_paso", label: "Le falta un paso" },
   { key: "aprobado", label: "Aprobados" },
   { key: "rechazado", label: "Rechazados" },
   { key: "suspendido", label: "Suspendidos" },
 ];
 
+// En qué pestaña va cada ficha (30/11/2026). Una ficha en revisión a la que le
+// falta un paso del profesional (la verificación de identidad sin hacer, a
+// medias o para repetir) no es trabajo del equipo: va a «Le falta un paso», no a
+// «Pendientes», y no cuenta en el globito del menú (lib/medicos/pendientes-equipo.ts).
+// El sistema le escribe al profesional y a los 30 días la rechaza solo. En la
+// instancia institucional no hay biometría ni avisos: todo queda en Pendientes.
+function pestanaDe(m: Medico, institucional: boolean): Tab {
+  if (!institucional && m.estado_registro === "pendiente_revision" && esperaAlProfesional(pasoIdentidadDeFicha(m))) {
+    return "le_falta_un_paso";
+  }
+  return m.estado_registro as Tab;
+}
+
 export default function MedicosClient({
   medicos: initial,
   gateIdentidadActiva,
   comisiones,
+  institucional = false,
 }: {
   medicos: Medico[];
+  // Instancia institucional: sin la pestaña «Le falta un paso».
+  institucional?: boolean;
   // Estado REAL del flag identidad_gate_activa, leído en el server (page.tsx).
   gateIdentidadActiva: boolean;
   // Coste por uso de cada categoría, de comisiones_config (page.tsx).
@@ -147,10 +164,12 @@ export default function MedicosClient({
   const [mensaje, setMensaje] = useState<{ texto: string; tipo: "ok" | "error" } | null>(null);
   const [filtroCategoria, setFiltroCategoria] = useState<string | null>(null);
 
-  const esFlujo = tab === "pendiente_revision";
+  // «Le falta un paso» usa la misma tarjeta que Pendientes: el equipo puede
+  // aprobar o rechazar desde ahí si hace falta (un fraude, por ejemplo).
+  const esFlujo = tab === "pendiente_revision" || tab === "le_falta_un_paso";
 
   const filtered = medicos.filter((m) => {
-    if (m.estado_registro !== tab) return false;
+    if (pestanaDe(m, institucional) !== tab) return false;
     if (filtroCategoria && m.categoria !== filtroCategoria) return false;
     // El buscador mira TODO lo que está a la vista en la fila (regla 1 del mandato de
     // tablas). Antes solo nombre, email, matrícula y DNI: escribir "cardiología" o
@@ -163,9 +182,10 @@ export default function MedicosClient({
   // (13/11/2026: una profesional recién registrada estaba en Pendientes y no
   // "aparecía" buscándola desde otra pestaña). Se cuenta en cuáles coincide para
   // ofrecer el salto: nadie tiene que adivinar en qué estado está una ficha.
+  const pestanas = institucional ? TABS.filter((t) => t.key !== "le_falta_un_paso") : TABS;
   const enOtrasPestanas = search.trim()
-    ? TABS.filter((t) => t.key !== tab)
-        .map((t) => ({ ...t, n: medicos.filter((m) => m.estado_registro === t.key && coincideConTexto(m, search)).length }))
+    ? pestanas.filter((t) => t.key !== tab)
+        .map((t) => ({ ...t, n: medicos.filter((m) => pestanaDe(m, institucional) === t.key && coincideConTexto(m, search)).length }))
         .filter((t) => t.n > 0)
     : [];
 
@@ -199,12 +219,17 @@ export default function MedicosClient({
     defecto: (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
   });
 
-  const counts = {
-    pendiente_revision: medicos.filter((m) => m.estado_registro === "pendiente_revision").length,
-    aprobado: medicos.filter((m) => m.estado_registro === "aprobado").length,
-    rechazado: medicos.filter((m) => m.estado_registro === "rechazado").length,
-    suspendido: medicos.filter((m) => m.estado_registro === "suspendido").length,
+  const counts: Record<Tab, number> = {
+    pendiente_revision: 0,
+    le_falta_un_paso: 0,
+    aprobado: 0,
+    rechazado: 0,
+    suspendido: 0,
   };
+  for (const m of medicos) {
+    const p = pestanaDe(m, institucional);
+    if (p in counts) counts[p]++;
+  }
 
   async function handleAccion(medicoId: string, accion: string, motivo?: string) {
     setProcesando(medicoId);
@@ -311,7 +336,7 @@ export default function MedicosClient({
 
       {/* Tabs */}
       <div className="mt-5 flex gap-1 border-b border-gray-200">
-        {TABS.map(({ key, label }) => (
+        {pestanas.map(({ key, label }) => (
           <button
             key={key}
             onClick={() => setTab(key)}
@@ -401,7 +426,11 @@ export default function MedicosClient({
         {filtered.length === 0 && (
           <div className="rounded-xl bg-white p-8 text-center" style={{ border: "1px solid #e5e7eb" }}>
             <p className="text-gray-500">
-              {search ? "No se encontraron resultados" : `No hay médicos ${TABS.find((t) => t.key === tab)?.label.toLowerCase()}`}
+              {search
+                ? "No se encontraron resultados"
+                : tab === "le_falta_un_paso"
+                  ? "No hay fichas esperando un paso del profesional"
+                  : `No hay médicos ${TABS.find((t) => t.key === tab)?.label.toLowerCase()}`}
             </p>
           </div>
         )}

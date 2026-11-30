@@ -6,6 +6,8 @@ import { enviarEmailRecordatorioIdentidad } from "@/lib/email";
 import { withCron } from "@/lib/cron-guard";
 import { sendDoctoAlert } from "@/lib/alertas";
 import { aprobarPendientesEnVerde } from "@/lib/medicos/aprobacion-automatica";
+import { avisarIdentidadPendientes } from "@/lib/medicos/aviso-identidad";
+import { rechazarSinIdentidad } from "@/lib/medicos/rechazo-identidad";
 
 /**
  * Cron cada 10 min: BACKSTOP de la validación de identidad biométrica (Didit).
@@ -184,6 +186,44 @@ async function handler(req: Request) {
     }
   }
 
+  // ── Avisos al profesional EN REVISIÓN (16/11/2026) ──────────────────────────
+  // El recordatorio de arriba es para aprobados. Quien terminó el registro y
+  // dejó la identidad sin hacer, a medias, o con un resultado que Didit no
+  // aprobó, no recibía nada. Qué aviso y cuándo: lib/medicos/aviso-identidad.ts.
+  // Solo B2C. Un aviso que falla nunca voltea la reconciliación.
+  let avisosEnRevision = 0;
+  try {
+    const avisos = await avisarIdentidadPendientes(admin);
+    avisosEnRevision = avisos.enviados;
+    // Un mail que no salió es un proceso que falló: suena, una vez por pasada.
+    // El próximo intento a esa ficha es a las 72 h, no en la pasada siguiente.
+    if (avisos.fallidos > 0) {
+      await sendDoctoAlert(
+        `🟠 ${avisos.fallidos} aviso(s) de identidad a profesionales en revisión no salieron`,
+        `El sistema intentó escribirles a ${avisos.fallidos} profesional(es) en revisión por su verificación de identidad y el mail no salió (sin mail cargado, los mails apagados o falló el envío). Se vuelve a intentar a las 72 h.\n\n¿Tenés que hacer algo? No hace falta decidir nada. Si se repite, hay que mirar el envío de mails.\n\n———\nDetalle técnico (para Claude): cron reconciliar-identidad, avisarIdentidadPendientes, fallidos=${avisos.fallidos}; el detalle por ficha está en los logs ([aviso-identidad]).`
+      );
+    }
+  } catch (e) {
+    console.error(
+      "[cron/reconciliar-identidad] los avisos a profesionales en revisión fallaron:",
+      e instanceof Error ? e.message : String(e)
+    );
+  }
+
+  // ── Rechazo a los 30 días sin completar la identidad (30/11/2026) ──────────
+  // Lo que falta es del profesional y ya recibió los avisos de arriba: la ficha
+  // sale de la revisión sola. Si vuelve y la completa, se aprueba sola
+  // (lib/medicos/rechazo-identidad.ts). Solo B2C. Nunca voltea el cron.
+  let rechazadasSinIdentidad = 0;
+  try {
+    rechazadasSinIdentidad = (await rechazarSinIdentidad(admin)).rechazadas;
+  } catch (e) {
+    console.error(
+      "[cron/reconciliar-identidad] el rechazo por identidad incompleta falló:",
+      e instanceof Error ? e.message : String(e)
+    );
+  }
+
   // ── Los que ya nadie está empujando ────────────────────────────────────────
   //
   // El mail automático tiene dos frenos deliberados: no se le manda a un
@@ -294,6 +334,8 @@ async function handler(req: Request) {
     validados,
     aprobados_solos: aprobadosSolos,
     recordatorios,
+    avisos_en_revision: avisosEnRevision,
+    rechazadas_sin_identidad: rechazadasSinIdentidad,
     trabados_sin_empuje: trabadosSinEmpuje,
     resumen,
   });

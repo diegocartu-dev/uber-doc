@@ -34,8 +34,8 @@ type Estado =
 // (Diego, 16/11/2026): antes el "In Review" real de Didit caía en «Estamos
 // revisando tu verificación», que le decía que su identidad estaba bien y no le
 // daba ningún botón.
-function mapEstado(diditStatus: string | null, recienVolvio: boolean, revisionDeDocto: boolean): Estado {
-  const paso = pasoIdentidad({ habilitada: false, diditStatus, revisionDeDocto });
+function mapEstado(diditStatus: string | null, recienVolvio: boolean, revisionDeDocto: boolean, documentoNoCoincide: boolean): Estado {
+  const paso = pasoIdentidad({ habilitada: false, diditStatus, revisionDeDocto, documentoNoCoincide });
   // Aprobado por Didit pero identidad_validada todavía en vuelo (webhook/cruce) →
   // "procesando". Esta pantalla solo se monta si !identidad_validada, así que un
   // "Approved" acá significa que falta el flip final, NO que tenga que empezar.
@@ -86,6 +86,8 @@ interface Props {
   userId: string;
   /** El "In Review" lo puso Docto (identidad aprobada, cruce sin cerrar), no Didit. */
   revisionDeDocto: boolean;
+  /** La hizo con un documento que no es el DNI de su ficha: la repite con su DNI (30/11). */
+  documentoNoCoincide?: boolean;
 }
 
 // Respec Sofía 20/07: se fusionaron las dos pantallas del flujo "sin empezar"
@@ -100,9 +102,10 @@ export default function PantallaIdentidad({
   recienVolvio,
   userId,
   revisionDeDocto,
+  documentoNoCoincide = false,
 }: Props) {
   const router = useRouter();
-  const estado = mapEstado(diditStatus, recienVolvio, revisionDeDocto);
+  const estado = mapEstado(diditStatus, recienVolvio, revisionDeDocto, documentoNoCoincide);
 
   const [aceptado, setAceptado] = useState(false);
   const [guardActiva, setGuardActiva] = useState(false);
@@ -300,11 +303,12 @@ export default function PantallaIdentidad({
           color={NARANJA}
           bg={NARANJA_BG}
           titulo="No pudimos verificarte esta vez"
-          subtitulo="Probá de nuevo, suele resolverse"
+          subtitulo={documentoNoCoincide ? "Probá de nuevo con tu DNI argentino" : "Probá de nuevo, suele resolverse"}
         />
         <p className="mt-5 text-left text-sm leading-relaxed text-gray-600">
-          La verificación no salió esta vez. Suele pasar por una foto borrosa,
-          poca luz o un documento difícil de leer.
+          {documentoNoCoincide
+            ? "La verificación que hiciste no corresponde al DNI con el que te registraste. Tiene que hacerse con tu DNI argentino, el mismo número que figura en el registro nacional de profesionales."
+            : "La verificación no salió esta vez. Suele pasar por una foto borrosa, poca luz o un documento difícil de leer."}
         </p>
         <div
           className="mt-5 rounded-xl bg-white p-4 text-left"

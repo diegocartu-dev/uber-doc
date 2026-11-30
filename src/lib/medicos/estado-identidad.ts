@@ -11,6 +11,8 @@
 //
 // Pura y sin imports de servidor: la importan componentes cliente.
 
+import { MOTIVO_DNI_NO_COINCIDE } from "./matricula-refeps";
+
 export type PasoIdentidad =
   // Validada por biometría, o exenta: no le toca nada.
   | "habilitada"
@@ -20,7 +22,8 @@ export type PasoIdentidad =
   // sesión mientras no esté cerrada.
   | "a_medias"
   // Didit no la aprobó sola (rechazada, en revisión, o le pidieron repetir un
-  // paso): la hace de nuevo.
+  // paso), o la hizo con un documento que no es el DNI con el que se registró
+  // (30/11): la hace de nuevo.
   | "repetir"
   // Didit aprobó y falta que Docto cierre el cruce (segundos).
   | "procesando"
@@ -38,13 +41,22 @@ export interface EntradaPasoIdentidad {
    * A los componentes cliente les llega este booleano, nunca el texto del motivo.
    */
   revisionDeDocto: boolean;
+  /**
+   * Didit aprobó un documento cuyo número no es el DNI de la ficha (un documento
+   * extranjero, o el de otra persona). Repetir la biometría con su DNI sí lo
+   * arregla, así que no es del equipo: la hace de nuevo (Diego, 30/11/2026).
+   */
+  documentoNoCoincide?: boolean;
 }
 
 export function pasoIdentidad(e: EntradaPasoIdentidad): PasoIdentidad {
   if (e.habilitada) return "habilitada";
   const s = (e.diditStatus ?? "").trim();
   if (s === "Approved") return "procesando";
-  if (s === "In Review" || s === "Resubmitted") return e.revisionDeDocto ? "cruce_en_revision" : "repetir";
+  if (s === "In Review" || s === "Resubmitted") {
+    if (e.documentoNoCoincide) return "repetir";
+    return e.revisionDeDocto ? "cruce_en_revision" : "repetir";
+  }
   if (s === "Declined") return "repetir";
   if (s === "In Progress" || s === "Abandoned" || s === "Expired") return "a_medias";
   return "sin_empezar";
@@ -61,7 +73,18 @@ export function pasoIdentidadDeFicha(ficha: {
     habilitada: ficha.identidad_validada === true || ficha.biometria_exenta === true,
     diditStatus: ficha.didit_status,
     revisionDeDocto: !!ficha.identidad_revision_motivo,
+    documentoNoCoincide: ficha.identidad_revision_motivo === MOTIVO_DNI_NO_COINCIDE,
   });
+}
+
+/**
+ * ¿Lo que falta lo tiene que hacer el profesional? (30/11/2026) Esas fichas no
+ * son trabajo del equipo: no van a «Pendientes» ni al contador del panel, el
+ * sistema le escribe al profesional y, a los 30 días sin completarlo, las
+ * rechaza solo (`lib/medicos/rechazo-identidad.ts`).
+ */
+export function esperaAlProfesional(paso: PasoIdentidad): boolean {
+  return paso === "sin_empezar" || paso === "a_medias" || paso === "repetir";
 }
 
 /**

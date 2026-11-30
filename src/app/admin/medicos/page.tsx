@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getFlag } from "@/lib/feature-flags";
 import MedicosClient from "./MedicosClient";
+import { esInstitucional } from "@/lib/instancia";
 import { estadoCuentaMp } from "@/lib/mp-cuenta";
 import { getComisionesGlobales } from "@/lib/comisiones";
 
@@ -79,5 +80,5 @@ export default async function AdminMedicosPage() {
     };
   });
 
-  return <MedicosClient medicos={medicosConCobros} gateIdentidadActiva={gateIdentidadActiva} comisiones={comisiones} />;
+  return <MedicosClient medicos={medicosConCobros} gateIdentidadActiva={gateIdentidadActiva} comisiones={comisiones} institucional={esInstitucional()} />;
 }
