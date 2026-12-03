@@ -20,6 +20,7 @@ import { clasificarAtencion, MOTIVO, type FilaAtencion } from "./clasificar";
 import type { EvidenciaCierre } from "./evidencia-cierre";
 import type { EvidenciaTurno } from "./evidencia-turno";
 import { rechazoEsDelPagador } from "../pagos/rechazo-del-pagador";
+import { textoRechazoDocto, textoRechazoMp } from "../pagos/motivo-en-castellano";
 
 export type ClaseDiagnostico = "atendida" | "en_curso" | "suceso" | "falla" | "sin_datos";
 export type Diagnostico = { clase: ClaseDiagnostico; texto: string };
@@ -94,9 +95,9 @@ function aceptadaSinPago(fila: FilaDiagnostico, ev: Partial<EvidenciaCierre> | n
   if (ev?.rechazo_mp && rechazoEsDelPagador(ev.rechazo_mp)) {
     return suceso("Al paciente no le alcanzó la plata en Mercado Pago (fondos insuficientes)");
   }
-  if (ev?.rechazo_mp) return falla(`Mercado Pago rechazó el pago (${ev.rechazo_mp})`);
+  if (ev?.rechazo_mp) return falla(textoRechazoMp(ev.rechazo_mp));
   if (fila.mp_status === "rejected") return falla("Mercado Pago rechazó el pago");
-  if (ev?.rechazo_docto) return falla(`Tocó Pagar y nuestro servidor no lo dejó pagar (${ev.rechazo_docto})`);
+  if (ev?.rechazo_docto) return falla(textoRechazoDocto(ev.rechazo_docto));
   if (ev?.toco_boton && !ev.intento_llego_al_servidor) return falla("Tocó Pagar y el pedido no llegó a nuestro servidor");
   if (ev?.intento_llego_al_servidor && ev.cobro_creado === false) return falla("Tocó Pagar y no se pudo crear el cobro en Mercado Pago");
 

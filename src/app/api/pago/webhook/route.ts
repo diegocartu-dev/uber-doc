@@ -10,6 +10,7 @@ import { waitUntil } from "@vercel/functions";
 import { enviarEmailTurnoConfirmado } from "@/lib/email";
 import { assertNoInstitucional } from "@/lib/instancia";
 import { rechazoEsDelPagador } from "@/lib/pagos/rechazo-del-pagador";
+import { textoRechazoMp } from "@/lib/pagos/motivo-en-castellano";
 import { presenciaDelPaciente, decidirReaccionADevolucion } from "@/lib/video/presencia";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -564,11 +565,10 @@ async function handleRejected(
     sendDoctoAlert(
       "Mercado Pago rechazó un pago",
       [
-        "Un paciente intentó pagar y Mercado Pago lo rechazó.",
+        `Un paciente intentó pagar. ${textoRechazoMp(statusDetail)}.`,
         `Tipo: ${tipo}`,
         `Atención: ${id}`,
         `Pago MP: ${paymentId}`,
-        `Motivo (MP): ${statusDetail ?? "sin motivo informado"}`,
         "Panel: https://www.docto.com.ar/admin/consultas",
       ].join("\n")
     )

@@ -45,7 +45,7 @@ test("c) aceptada sin pagar: los fondos insuficientes son del paciente, no una f
 });
 
 test("c) aceptada sin pagar: si intentó y no pudo, falla — aunque después haya cancelado él", () => {
-  assert.equal(sinPago({ rechazo_mp: "cc_rejected_high_risk" }).texto, "Mercado Pago rechazó el pago (cc_rejected_high_risk)");
+  assert.equal(sinPago({ rechazo_mp: "cc_rejected_high_risk" }).texto, "Mercado Pago rechazó el pago: lo frenó por seguridad (su control antifraude), no por falta de saldo");
   assert.equal(sinPago({ rechazo_mp: "cc_rejected_high_risk" }, { resuelta_por: "paciente" }).clase, "falla");
   assert.equal(sinPago(null, { mp_status: "rejected", pago_id: "p1" }).clase, "falla");
   assert.equal(sinPago({ rechazo_docto: "consulta_no_pagable" }).clase, "falla");
