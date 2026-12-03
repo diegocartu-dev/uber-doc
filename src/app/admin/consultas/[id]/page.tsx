@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { entroPlata, textoEstadoMp, textoRechazoMp } from "@/lib/pagos/motivo-en-castellano";
 import { ArrowLeft, Stethoscope, User, FileText, CircleDollarSign, Clock } from "lucide-react";
 
 // El reloj se lee acá y no en el cuerpo del componente: esta página es un
@@ -55,7 +56,7 @@ export default async function DetalleAtencionPage({
   const { data: at } = await admin.from(tabla).select("*").eq("id", id).maybeSingle();
   if (!at) notFound();
 
-  const [{ data: medico }, { data: docs }, { data: refund }, { data: presencia }] = await Promise.all([
+  const [{ data: medico }, { data: docs }, { data: refund }, { data: presencia }, { data: rechazos }] = await Promise.all([
     admin
       .from("medicos")
       .select("id, nombre_completo, especialidad, email_personal, celular_personal, telefono, jurisdicciones, estado_registro, disponible")
@@ -68,6 +69,8 @@ export default async function DetalleAtencionPage({
     // acreditarse. La ficha decía "Video iniciado" sobre una paciente que nunca
     // entró (caso 13/10/2026, dos veces).
     admin.from("video_presencia").select("rol, evento, ocurrido_at").eq("tipo", esTurno ? "turno" : "consulta").eq("recurso_id", id).order("ocurrido_at", { ascending: true }),
+    // El motivo del rechazo de ESTE pago, no el de otro intento.
+    admin.from("eventos_funnel").select("metadata").eq("evento", "pago_rechazado").eq("metadata->>recursoId", id).eq("metadata->>paymentId", String(at.pago_id ?? "")).order("created_at", { ascending: false }).limit(1),
   ]);
 
   const entroMedico = (presencia ?? []).find((p) => p.rol === "medico" && p.evento === "joined")?.ocurrido_at ?? null;
@@ -91,13 +94,17 @@ export default async function DetalleAtencionPage({
   const reservadoHastaMs = at.reservado_hasta ? new Date(at.reservado_hasta).getTime() : null;
   const reservadoEn = reservadoHastaMs ? new Date(reservadoHastaMs - HOLD_MIN * 60000).toISOString() : null;
   const retencionVencida = reservadoHastaMs !== null && reservadoHastaMs < ahoraMs();
-  const huboPago = at.mp_status === "approved" || !!at.pago_id;
+  const huboPago = entroPlata(at);
+  const motivoRechazo = (rechazos?.[0]?.metadata as { detalle?: string | null } | undefined)?.detalle;
+  // Mismo criterio que `liberar-reservas`: con un pago en camino el lugar no se suelta.
+  const seLiberaSola = !huboPago && (!at.pago_id || at.mp_status === "rejected");
+  const porQueSinPago = at.mp_status === "rejected" ? textoRechazoMp(motivoRechazo) : textoEstadoMp(at.mp_status);
 
   const timeline: { hora: string | null; label: string }[] = esTurno
     ? [
         { hora: fmtHora(reservadoEn), label: `Reservó el lugar — retención de ${HOLD_MIN} min` },
         {
-          hora: !huboPago && retencionVencida ? fmtHora(at.reservado_hasta) : null,
+          hora: seLiberaSola && retencionVencida ? fmtHora(at.reservado_hasta) : null,
           // El pago es fundacional (Diego, 10/08): sin pago a los 15 minutos, el
           // lugar vuelve a la oferta en la próxima corrida del cron (≤10 min).
           label: "Venció la retención sin pago — el lugar vuelve a estar disponible solo",
@@ -186,7 +193,7 @@ export default async function DetalleAtencionPage({
               que es el que se le prometió al paciente. */}
           {huboPago ? (
             <>
-              <span>Pagado: <strong>{fmtARS(at.monto)}</strong> ({String(at.mp_status ?? "sin estado")})</span>
+              <span>Pagado: <strong>{fmtARS(at.monto)}</strong> ({textoEstadoMp(at.mp_status)})</span>
               <span>Comisión Docto: {fmtARS(at.mp_application_fee)}</span>
               <span>Neto médico: {fmtARS(neto)}</span>
             </>
@@ -194,7 +201,7 @@ export default async function DetalleAtencionPage({
             <>
               <span>Precio del lugar: <strong>{fmtARS(at.monto)}</strong></span>
               <span className="font-medium text-[#BA7517]">
-                Sin pago{at.mp_status ? ` — Mercado Pago: ${String(at.mp_status)}` : " — el paciente nunca llegó al checkout"}
+                Sin pago{at.mp_status ? ` — ${porQueSinPago}` : " — no tenemos registro de un pago en esta atención"}
               </span>
             </>
           )}
