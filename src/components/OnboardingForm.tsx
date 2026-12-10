@@ -249,6 +249,8 @@ export default function OnboardingForm({ paciente, redirectTo, error: serverErro
         <div className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-[#E24B4A]">
           {serverError === "campos_requeridos" ? (
             "Completá todos los campos: nombre, DNI, fecha de nacimiento, sexo, teléfono y —si tenés cobertura— el número de afiliado."
+          ) : serverError === "dni_profesional" ? (
+            "Ese DNI es de un profesional de Docto. Entrá con tu cuenta de profesional."
           ) : serverError === "dni_duplicado" ? (
             <>
               Ese DNI ya figura en otra cuenta de Docto. Reintentar no lo va a

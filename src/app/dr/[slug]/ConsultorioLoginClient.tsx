@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { esErrorCuentaBloqueada, MENSAJE_CUENTA_BLOQUEADA } from "@/lib/pacientes/dni-de-profesional";
 import LoadingButton from "@/components/ui/LoadingButton";
 
 type Props = {
@@ -25,7 +26,7 @@ export default function ConsultorioLoginClient({ slug }: Props) {
       options: { redirectTo: `${origin}/auth/callback?next=/dr/${slug}/consultorio` },
     });
     if (error) {
-      setError(error.message);
+      setError(esErrorCuentaBloqueada(error) ? MENSAJE_CUENTA_BLOQUEADA : error.message);
       setLoadingGoogle(false);
     }
   }
@@ -42,7 +43,7 @@ export default function ConsultorioLoginClient({ slug }: Props) {
       options: { emailRedirectTo: `${origin}/auth/callback?next=/dr/${slug}/consultorio` },
     });
     if (error) {
-      setError(error.message);
+      setError(esErrorCuentaBloqueada(error) ? MENSAJE_CUENTA_BLOQUEADA : error.message);
       setLoadingMagic(false);
       return;
     }
