@@ -8,8 +8,10 @@ import { articuloMedico, formatNombreMedico } from "@/lib/utils/texto";
 import { estadoPagoConsulta } from "@/lib/estado-pago-consulta";
 import { origenDelNavegadorActual } from "@/lib/pagos/origen-dispositivo";
 import MenuAlternativas from "@/components/rescate/MenuAlternativas";
+import DerivacionEspera from "@/components/rescate/DerivacionEspera";
 import { trackFunnel } from "@/lib/funnel-client";
 import { crearConsulta } from "@/app/clinica/actions";
+import { MINUTOS_DERIVACION } from "@/lib/consultas/derivacion";
 
 const POLL_INTERVAL = 5000;
 
@@ -119,8 +121,8 @@ export default function SalaEsperaCliente({
   especialidad,
   posicion: posicionInicial,
   // `tiempoEstimado` sigue en Props (lo pasa el server) pero no se muestra más (05/10/2026).
-  // `createdAt` sigue en Props (lo pasa el server) pero ya no se destructura:
-  // alimentaba el reloj del banner del minuto 10, que murió con el contrato fijo.
+  // `createdAt`: desde cuándo espera, para ofrecer otro profesional a los 4 min.
+  createdAt,
   resultadoPago = null,
   motivoCierreInicial = null,
   aceptadaAt = null,
@@ -767,11 +769,29 @@ export default function SalaEsperaCliente({
           (PLAZO_SIN_ACEPTAR_MIN): el paciente esperaba a ciegas y el aviso
           nacía muerto. Una espera con tope conocido se tolera; una sin tope
           termina en mail a soporte (caso 30/08). */}
+      {/* Derivación (D3, 10/12): a los 4 min sin respuesta, otros profesionales
+          de la misma atención que pueden atender ahora, con el consentimiento
+          del paciente. Sin a quién ofrecer, no se dibuja nada. */}
+      {estado === "esperando" && !medicoAcepto && !salaVideoUrl && pedido?.motivo && pedido.canal === "clinica_virtual" && (
+        <DerivacionEspera consultaId={consultaId} createdAt={createdAt} nombreMedico={nombreMedico} />
+      )}
+
       {!medicoAcepto && (
         <p className="mt-6 text-center text-[13px] leading-relaxed" style={{ color: "#888780" }}>
-          Si {nombreMedico} no acepta tu consulta en {MINUTOS_PLAZO_ACEPTAR} minutos, la
-          cancelamos sin cargo y te ayudamos a elegir otro profesional. No se te
-          cobra nada hasta que acepten y pagues.
+          {pedido?.canal === "clinica_virtual" ? (
+            <>
+              Si {nombreMedico} no responde en {MINUTOS_DERIVACION} minutos y hay otros
+              profesionales disponibles, te los mostramos acá para que elijas. A los{" "}
+              {MINUTOS_PLAZO_ACEPTAR} minutos sin respuesta cancelamos tu pedido sin cargo.
+              No se te cobra nada hasta que acepten y pagues.
+            </>
+          ) : (
+            <>
+              Si {nombreMedico} no acepta tu consulta en {MINUTOS_PLAZO_ACEPTAR} minutos, la
+              cancelamos sin cargo y te ayudamos a elegir otro profesional. No se te
+              cobra nada hasta que acepten y pagues.
+            </>
+          )}
         </p>
       )}
 

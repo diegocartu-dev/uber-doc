@@ -15,6 +15,10 @@ import { esInstitucional } from "@/lib/instancia";
 import { estadoCuentaMp } from "@/lib/mp-cuenta";
 import { waitUntil } from "@vercel/functions";
 import { registrarAceptacionControlados } from "@/lib/legal/controlados";
+import { puedeDerivar } from "@/lib/consultas/derivacion";
+import { alternativasVivas } from "@/lib/oferta";
+import { profesionDe } from "@/lib/refeps/profesion";
+import { trackEvent } from "@/lib/funnel";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -273,7 +277,10 @@ export async function cambiarDeProfesional(
   sintomas: string[],
   tiempoSintomas: string,
   canalOrigen: "clinica_virtual" | "consultorio_privado" = "clinica_virtual",
-  aceptaControlados = false
+  aceptaControlados = false,
+  // Derivación (10/12): solo se abandona un pedido que nadie aceptó todavía.
+  // Si el profesional lo aceptó en el medio, no se toca: el paciente sigue con él.
+  soloSinAceptar = false
 ) {
   const supabase = await createClient();
   const {
@@ -308,7 +315,7 @@ export async function cambiarDeProfesional(
   // UPDATE exige que el estado siga siendo cancelable y que no haya aparecido un
   // pago en el medio. OJO PostgREST: `not.eq` excluye los NULL y `mp_status` es
   // NULL en las impagas — por eso el filtro es explícito.
-  const { data: cancelada } = await admin
+  let cancelar = admin
     .from("consultas")
     .update({
       estado: "cancelada",
@@ -320,10 +327,10 @@ export async function cambiarDeProfesional(
       resolucion_motivo: MOTIVO.CAMBIO_PROFESIONAL,
     })
     .eq("id", consultaAAbandonar)
-    .in("estado", ["esperando", "aceptada"])
-    .or("mp_status.is.null,mp_status.neq.approved")
-    .select("id")
-    .maybeSingle();
+    .in("estado", soloSinAceptar ? ["esperando"] : ["esperando", "aceptada"])
+    .or("mp_status.is.null,mp_status.neq.approved");
+  if (soloSinAceptar) cancelar = cancelar.is("aceptada_at", null);
+  const { data: cancelada } = await cancelar.select("id").maybeSingle();
 
   if (!cancelada) {
     // Perdió la carrera. Hay dos carreras MUY distintas:
@@ -381,4 +388,70 @@ export async function cambiarDeProfesional(
   // Ya no hay encuentro activo: el camino normal se encarga del resto (gates de
   // médico, insert, WhatsApp y redirect a la sala de espera).
   return crearConsulta(medicoId, especialidad, motivoConsulta, sintomas, tiempoSintomas, canalOrigen, aceptaControlados);
+}
+
+/**
+ * Derivación de un pedido sin respuesta (D3, 10/12; ver src/lib/consultas/derivacion.ts).
+ * El paciente eligió y confirmó otro profesional en la sala. ANTES de cancelar
+ * nada se verifica, con los datos de la base y no los del navegador, que:
+ * el pedido sigue sin respuesta y sin plata a los 4 min; y el elegido está
+ * AHORA entre las alternativas vivas de su jurisdicción, profesión y atención
+ * (disponible, aprobado, que puede cobrar). Recién ahí se abandona el pedido
+ * (solo si nadie lo aceptó en el medio) y se crea el nuevo con lo que ya escribió.
+ */
+export async function derivarPedido(consultaId: string, medicoId: string) {
+  if (esInstitucional()) return { error: "No disponible." };
+  if (!(await getFlag("consulta_inmediata_global"))) {
+    return { error: "La Consulta Inmediata esta en pausa por unos minutos. Proba de nuevo enseguida." };
+  }
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "No autenticado." };
+  if (!UUID_RE.test(consultaId) || !UUID_RE.test(medicoId)) return { error: "Consulta inválida." };
+
+  const admin = createAdminClient();
+  const { data: c, error: errC } = await admin
+    .from("consultas")
+    .select("paciente_id, medico_id, estado, aceptada_at, created_at, sala_video_url, mp_status, pago_id, canal_origen, motivo_consulta, sintomas, tiempo_sintomas, medicos(especialidad, profesion)")
+    .eq("id", consultaId)
+    .maybeSingle();
+  if (errC || !c || c.paciente_id !== user.id) return { error: "No encontramos esa consulta." };
+  if (!puedeDerivar(c, Date.now())) return { error: "Esa consulta cambió de estado. Volvé a intentar." };
+
+  const { data: pac } = await admin
+    .from("pacientes")
+    .select("provincia, es_cuenta_test")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  const mc = c.medicos as { especialidad: string; profesion?: string | null } | { especialidad: string; profesion?: string | null }[] | null;
+  const delPedido = Array.isArray(mc) ? mc[0] : mc;
+  const vivas = await alternativasVivas({
+    provincia: pac?.provincia ?? null,
+    especialidad: delPedido?.especialidad ?? null,
+    excluirMedicoId: c.medico_id,
+    pacienteEsTest: pac?.es_cuenta_test === true,
+    profesion: profesionDe(delPedido?.profesion),
+  });
+  const elegido = vivas.ciAhora.find((a) => a.medicoId === medicoId && a.mismaEspecialidad);
+  if (!elegido) return { error: "El médico no está disponible en este momento. Por favor, elegí otro profesional." };
+
+  void trackEvent({
+    evento: "rescate_elegido",
+    pacienteId: user.id,
+    metadata: { tipo: "ci", momento: "ci_sin_respuesta", medicoId, mismaEspecialidad: true, recursoTipo: "consulta", recursoId: consultaId },
+  });
+
+  return cambiarDeProfesional(
+    consultaId,
+    medicoId,
+    elegido.especialidad,
+    c.motivo_consulta ?? "",
+    Array.isArray(c.sintomas) ? (c.sintomas as string[]) : [],
+    c.tiempo_sintomas ?? "",
+    "clinica_virtual",
+    false,
+    true
+  );
 }

@@ -20,6 +20,7 @@ import { alternativasVivas } from "@/lib/oferta";
 import { profesionDe, type Profesion } from "@/lib/refeps/profesion";
 import { buscarEncuentroActivo } from "@/lib/consultas/encuentro-activo";
 import { trackEvent } from "@/lib/funnel";
+import { puedeDerivar } from "@/lib/consultas/derivacion";
 
 // Estados desde los que el rescate tiene sentido. Más permisivo que "solo
 // medico_ausente" a propósito: la rama `cancelada` de la sala también ofrece
@@ -51,7 +52,10 @@ export async function GET(req: NextRequest) {
     .maybeSingle();
   if (!pac) return NextResponse.json({ error: "Sin perfil de paciente" }, { status: 403 });
 
-  let momento: "ci_caida" | "turno_caido";
+  let momento: "ci_caida" | "turno_caido" | "ci_sin_respuesta";
+  // Derivación (D3, 10/12): pedido todavía vivo, sin respuesta a los 4 min.
+  // Solo profesionales de la misma atención que pueden atender ahora.
+  let derivacion = false;
   let excluirMedicoId: string | null = null;
   let especialidad: string | null = null;
   // Profesión del que se cayó (13/10/2026): las alternativas son de la misma.
@@ -60,12 +64,13 @@ export async function GET(req: NextRequest) {
   if (consultaId) {
     const { data: c } = await admin
       .from("consultas")
-      .select("paciente_id, medico_id, estado, medicos(especialidad, profesion)")
+      .select("paciente_id, medico_id, estado, aceptada_at, created_at, sala_video_url, mp_status, pago_id, canal_origen, medicos(especialidad, profesion)")
       .eq("id", consultaId)
       .maybeSingle();
     if (!c || c.paciente_id !== user.id) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
-    if (!CONSULTA_RESCATABLE.has(c.estado)) return NextResponse.json({ error: "Sin rescate para este estado" }, { status: 409 });
-    momento = "ci_caida";
+    derivacion = puedeDerivar(c, Date.now());
+    if (!derivacion && !CONSULTA_RESCATABLE.has(c.estado)) return NextResponse.json({ error: "Sin rescate para este estado" }, { status: 409 });
+    momento = derivacion ? "ci_sin_respuesta" : "ci_caida";
     excluirMedicoId = c.medico_id;
     const mc = c.medicos as { especialidad: string; profesion?: string | null } | { especialidad: string; profesion?: string | null }[] | null;
     especialidad = (Array.isArray(mc) ? mc[0]?.especialidad : mc?.especialidad) ?? null;
@@ -91,17 +96,36 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ bloqueado: { href: encuentro.href, medicoNombre: encuentro.medicoNombre } });
   }
 
-  const alternativas = await alternativasVivas({
+  const vivas = await alternativasVivas({
     provincia: pac.provincia,
     especialidad,
     excluirMedicoId,
     pacienteEsTest: pac.es_cuenta_test === true,
     profesion,
   });
+  const alternativas = derivacion
+    ? { ...vivas, ciAhora: vivas.ciAhora.filter((a) => a.mismaEspecialidad), turnos: [] }
+    : vivas;
 
   // La medición va ANTES del render y también con cero opciones: "no tuvimos
   // qué ofrecer" es exactamente el dato que faltaba en los casos históricos.
-  void trackEvent({
+  // En la derivación la sala vuelve a preguntar cada tanto mientras espera: se
+  // mide una sola oferta por pedido, la primera que tuvo a alguien para mostrar.
+  let medir = true;
+  if (derivacion) {
+    medir = alternativas.ciAhora.length > 0;
+    if (medir) {
+      const { data: ya } = await admin
+        .from("eventos_funnel")
+        .select("id")
+        .eq("evento", "rescate_ofrecido")
+        .eq("paciente_id", user.id)
+        .eq("metadata->>recursoId", consultaId!)
+        .limit(1);
+      medir = (ya?.length ?? 0) === 0;
+    }
+  }
+  if (medir) void trackEvent({
     evento: "rescate_ofrecido",
     pacienteId: user.id,
     metadata: {
@@ -116,5 +140,5 @@ export async function GET(req: NextRequest) {
     },
   });
 
-  return NextResponse.json({ alternativas, especialidadPedida: especialidad });
+  return NextResponse.json({ alternativas, especialidadPedida: especialidad, derivacion });
 }
