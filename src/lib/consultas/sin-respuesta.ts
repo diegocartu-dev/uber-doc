@@ -30,6 +30,7 @@
 // apenas el profesional acepta y no queremos cerrarle una consulta a alguien
 // cuyo pago está acreditándose.
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { cerrarEntradaSala } from "@/lib/sala-espera";
 import { pushAlMedico, pushAlPaciente } from "@/lib/push";
@@ -213,6 +214,60 @@ export async function resolverSolicitudesSinRespuesta(): Promise<ResultadoSinRes
   }
 
   return { liberadas, omitidasPorProfesionalOcupado, carrerasPerdidas, desactivados };
+}
+
+/**
+ * El aviso de un pedido no le puede llegar al profesional: WhatsApp rechazó su
+ * número (9/12/2026: un profesional recién aprobado prendió la consulta
+ * inmediata con un celular sin WhatsApp, y la paciente esperó más de 10 minutos
+ * a alguien que no se iba a enterar). No se espera a los 10 minutos: el pedido
+ * se libera apenas Twilio lo dice, igual que si nadie lo hubiera aceptado, y la
+ * pantalla del paciente (polling cada 5 s) le ofrece otros profesionales.
+ *
+ * Mismo UPDATE condicionado que el plazo: si ya lo aceptó (desde el panel) o
+ * hay un pago, no se toca. A diferencia del plazo, no espera a que el
+ * profesional termine otra consulta: con el número bloqueado no atiende
+ * (Diego, 08/10/2026). Sin push al paciente ni mensaje al profesional: los
+ * textos de esos avisos hablan de los 10 minutos y acá no pasaron (un texto
+ * nuevo necesita el OK de Diego); el profesional ya ve en su panel el bloqueo
+ * por el celular, y el paciente que cerró la pantalla lo ve al volver. Nunca
+ * lanza.
+ */
+export async function liberarPedidoSinAviso(
+  consultaId: string,
+  medicoId: string,
+  admin: SupabaseClient = createAdminClient()
+): Promise<boolean> {
+  try {
+    const { data: cerrada, error } = await admin
+      .from("consultas")
+      .update({
+        estado: "cancelada",
+        resuelta_por: "sistema",
+        resuelta_at: new Date().toISOString(),
+        resolucion_motivo: MOTIVO.AVISO_NO_LLEGA,
+      })
+      .eq("id", consultaId)
+      .eq("medico_id", medicoId)
+      .eq("estado", "esperando")
+      .is("aceptada_at", null)
+      .is("sala_video_url", null)
+      .is("pago_id", null)
+      .or("mp_status.is.null,mp_status.neq.approved")
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      logError("[sin-respuesta]", "No se pudo liberar el pedido sin aviso", { consultaId, error: error.message });
+      return false;
+    }
+    if (!cerrada) return false;
+    await cerrarEntradaSala({ consultaId, motivo: "medico_no_acepto" }).catch(() => 0);
+    logInfo("[sin-respuesta]", "Pedido liberado: el aviso no le puede llegar al profesional", { consultaId });
+    return true;
+  } catch (e) {
+    logError("[sin-respuesta]", "liberarPedidoSinAviso falló", { consultaId, error: e instanceof Error ? e.message : String(e) });
+    return false;
+  }
 }
 
 /** La campana del panel: el profesional lo ve aunque no tenga push ni esté mirando. */

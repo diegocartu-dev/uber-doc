@@ -102,6 +102,7 @@ const CAUSA_EN_CRIOLLO: Record<string, string> = {
   cancelado_medico: "Lo canceló el profesional",
   cancelado_paciente: "Lo canceló el paciente",
   reprogramado: "Se reprogramó",
+  aviso_no_llega: "El aviso al profesional no le puede llegar",
 };
 
 export function causaEnCriollo(motivo: string | null | undefined): string {
