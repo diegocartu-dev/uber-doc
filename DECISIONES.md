@@ -52,6 +52,8 @@ Detalle y por qué de cada uno: `~/EMPRESA SE MARKETING/reportes/2026-10-12-pend
 
 ## 2. Aprobado y sin implementar (no espera decisión: espera trabajo)
 
+- **Probar el WhatsApp del profesional al aprobarlo (Diego, 09/12).** Plantilla `docto_numero_avisos_v1` (UTILITY, texto aprobado por Diego el 09/12) pedida a Meta el 09/12 desde Twilio (`HX3fdf07a4e0748498387916719107c896`). Cuando Meta la apruebe: mandarla una vez al quedar aprobado el profesional (a mano o por la aprobación automática), registrada en `whatsapp_envios`. Si WhatsApp rechaza el número, el bloqueo que ya existe (`bloqueo-whatsapp.ts`) lo frena antes de que lo elija un paciente. Caso que lo originó: 09/12 en §5.
+
 - **Plan de consultas efectivas** (`docs/sprints/2026-10-05-plan-consultas-efectivas.md`, decisiones del 05/10):
   - **D1 Presencia:** 15 min sin señal → WhatsApp "¿Seguís disponible?"; sin respuesta → disponibilidad apagada.
   - **D2 Llamada** automática al profesional a los 5 min de un pedido sin respuesta.
