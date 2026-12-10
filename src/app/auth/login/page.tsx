@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { esErrorCuentaBloqueada, MENSAJE_CUENTA_BLOQUEADA } from "@/lib/pacientes/dni-de-profesional";
 import { Stethoscope } from "lucide-react";
 
 /**
@@ -32,6 +33,12 @@ export default function LoginPage() {
   const [reenviando, setReenviando] = useState(false);
   const [reenviado, setReenviado] = useState(false);
 
+  // Una cuenta bloqueada que intentó entrar con Google vuelve acá con
+  // ?motivo=bloqueada (lo pone /auth/callback).
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("motivo") === "bloqueada") setError(MENSAJE_CUENTA_BLOQUEADA);
+  }, []);
+
   async function handleGoogle() {
     setLoadingGoogle(true);
     setError(null);
@@ -42,7 +49,7 @@ export default function LoginPage() {
       options: { redirectTo: `${origin}/auth/callback${volverSeguro() ? `?next=${encodeURIComponent(volverSeguro()!)}` : ""}` },
     });
     if (error) {
-      setError(error.message);
+      setError(esErrorCuentaBloqueada(error) ? MENSAJE_CUENTA_BLOQUEADA : error.message);
       setLoadingGoogle(false);
     }
   }
@@ -67,10 +74,12 @@ export default function LoginPage() {
       if (/email not confirmed/i.test(error.message)) {
         setEmailNoConfirmado(true);
         setError("Tu cuenta todavía no está confirmada. Buscá el mail de Docto en tu bandeja (incluí Spam) y tocá el link, o pedí uno nuevo.");
+      } else if (esErrorCuentaBloqueada(error)) {
+        setError(MENSAJE_CUENTA_BLOQUEADA);
       } else if (/invalid login credentials/i.test(error.message)) {
         setError("Email o contraseña incorrectos. Revisalos e intentá de nuevo.");
       } else {
-        setError(error.message);
+        setError(esErrorCuentaBloqueada(error) ? MENSAJE_CUENTA_BLOQUEADA : error.message);
       }
       setLoading(false);
       return;

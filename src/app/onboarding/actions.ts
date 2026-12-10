@@ -4,6 +4,9 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { calcularCuilFormateado } from "@/lib/cuil";
 import { normalizarNombreApellido } from "@/lib/pacientes/nombre";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { esInstitucional } from "@/lib/instancia";
+import { esDniDeProfesional } from "@/lib/pacientes/dni-de-profesional";
 
 export async function completarPerfil(formData: FormData) {
   const supabase = await createClient();
@@ -60,6 +63,12 @@ export async function completarPerfil(formData: FormData) {
   // Si declaró cobertura, el nro de afiliado es obligatorio (server-side, no bypasseable).
   if (tieneCobertura && !nro_afiliado) {
     redirect(`/onboarding?error=campos_requeridos&redirectTo=${encodeURIComponent(safeRedirect)}`);
+  }
+
+  // Un profesional entra como profesional (Diego, 10/12): su DNI no abre una
+  // cuenta de paciente aparte. Solo B2C.
+  if (!esInstitucional() && (await esDniDeProfesional(createAdminClient(), dni, user.id))) {
+    redirect(`/onboarding?error=dni_profesional&redirectTo=${encodeURIComponent(safeRedirect)}`);
   }
 
   const cuil = calcularCuilFormateado(dni, sexo_dni);

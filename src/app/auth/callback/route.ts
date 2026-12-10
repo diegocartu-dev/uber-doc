@@ -14,6 +14,11 @@ export async function GET(request: Request) {
   // reencamina a pedir un link nuevo con aviso visible.
   const esRecuperacion = safeNext === "/auth/nueva-contrasena";
 
+  // Una cuenta bloqueada (10/12): Supabase vuelve sin code y con el motivo.
+  if (!code && /banned/i.test(searchParams.get("error_description") ?? "")) {
+    return NextResponse.redirect(`${origin}/auth/login?motivo=bloqueada`);
+  }
+
   if (!code) {
     return NextResponse.redirect(
       `${origin}${esRecuperacion ? "/auth/recuperar?motivo=link-invalido" : "/auth/login"}`
@@ -46,6 +51,10 @@ export async function GET(request: Request) {
   );
 
   const { error, data } = await supabase.auth.exchangeCodeForSession(code);
+
+  if (error && /banned/i.test(error.message ?? "")) {
+    return NextResponse.redirect(`${origin}/auth/login?motivo=bloqueada`);
+  }
 
   if (error) {
     // Mismo criterio: en recuperación, el exchange fallido (link usado dos veces,
