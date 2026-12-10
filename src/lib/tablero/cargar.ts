@@ -61,7 +61,7 @@ export async function cargarTablero(opts: OpcionesCarga = {}): Promise<DatosTabl
 
   const [medsTestRaw, pacsRaw, medsRaw, clavesRaw, mpRaw, agendasRaw, consRaw, turnosRaw, docsRaw, slotsRaw, logRaw, evRaw, esperandoRaw, refundsRaw, alertasRaw, avisosRaw, mensajesRaw, ausenciasRaw, deudaRaw] = await Promise.all([
     traerTodo<Fila>("medicos (test)", (c) => cur(admin.from("medicos").select("id", { count: "exact" }).eq("es_cuenta_test", true), c)),
-    traerTodo<Fila>("pacientes", (c) => cur(admin.from("pacientes").select("id, user_id, nombre, apellido, nombre_completo, provincia, created_at, es_cuenta_test", { count: "exact" }), c)),
+    traerTodo<Fila>("pacientes", (c) => cur(admin.from("pacientes").select("id, user_id, nombre, apellido, nombre_completo, provincia, created_at, es_cuenta_test, estado_cuenta", { count: "exact" }), c)),
     traerTodo<Fila>("medicos", (c) =>
       cur(
         admin
@@ -364,8 +364,12 @@ export async function cargarTablero(opts: OpcionesCarga = {}): Promise<DatosTabl
   // ── búsquedas: sesiones de vistas de la clínica ──────────────────────────
   type Snap = { provincia?: string; medicosVisibles?: number; ciOnline?: number; conAgendaTurnos?: number };
   type Sesion = { pac: string; t0: number; tFin: number; vistas: number; snap: Snap | null };
+  // Una cuenta bloqueada no es demanda (10/12): las cuentas de paciente que
+  // abrían los profesionales para mirar la clínica inflaban las búsquedas. Solo
+  // salen de las búsquedas: sus consultas y su plata, si las hubiera, se cuentan.
+  const bloqueados = new Set(pacsRaw.filter((p) => p.estado_cuenta === "bloqueado" && p.user_id).map((p) => String(p.user_id)));
   const eventos = [...evRaw]
-    .filter((e) => e.paciente_id && !esTest(null, String(e.paciente_id)))
+    .filter((e) => e.paciente_id && !esTest(null, String(e.paciente_id)) && !bloqueados.has(String(e.paciente_id)))
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   const sesiones: Sesion[] = [];
   const ultima = new Map<string, Sesion>();

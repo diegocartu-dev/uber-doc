@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verificarAdmin, getAdminUser } from "@/lib/admin-auth";
 import { logAdminAction, ADMIN_ACTIONS } from "@/lib/admin-audit";
+import { cambiarEstadoPaciente } from "@/lib/pacientes/bloqueo";
 
 export async function GET(req: NextRequest) {
   const user = await verificarAdmin();
@@ -58,17 +59,15 @@ export async function PATCH(req: NextRequest) {
   if (accion === "pausar") {
     if (!motivo) return NextResponse.json({ error: "Motivo obligatorio" }, { status: 400 });
     let estadoHasta: string | null = null;
+    let dias: number | null = null;
     if (duracion && duracion !== "indefinido") {
-      const dias = duracion === "7d" ? 7 : 30;
+      dias = duracion === "7d" ? 7 : 30;
       const hasta = new Date();
       hasta.setDate(hasta.getDate() + dias);
       estadoHasta = hasta.toISOString();
     }
-    const { error } = await admin
-      .from("pacientes")
-      .update({ estado_cuenta: "pausado", motivo_estado: motivo, estado_hasta: estadoHasta })
-      .eq("id", pacienteId);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    const r = await cambiarEstadoPaciente(admin, { pacienteId, accion: "pausar", motivo, dias, estadoHasta });
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
     if (adminUser) {
       await logAdminAction({
         adminUserId: adminUser.id,
@@ -84,11 +83,8 @@ export async function PATCH(req: NextRequest) {
 
   if (accion === "bloquear") {
     if (!motivo) return NextResponse.json({ error: "Motivo obligatorio" }, { status: 400 });
-    const { error } = await admin
-      .from("pacientes")
-      .update({ estado_cuenta: "bloqueado", motivo_estado: motivo, estado_hasta: null })
-      .eq("id", pacienteId);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    const r = await cambiarEstadoPaciente(admin, { pacienteId, accion: "bloquear", motivo });
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
     if (adminUser) {
       await logAdminAction({
         adminUserId: adminUser.id,
@@ -105,11 +101,8 @@ export async function PATCH(req: NextRequest) {
     if (!motivo || motivo.trim().length < 10) {
       return NextResponse.json({ error: "Motivo obligatorio (min 10 caracteres)" }, { status: 400 });
     }
-    const { error } = await admin
-      .from("pacientes")
-      .update({ estado_cuenta: "activo", motivo_estado: motivo, estado_hasta: null })
-      .eq("id", pacienteId);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    const r = await cambiarEstadoPaciente(admin, { pacienteId, accion: "reactivar", motivo });
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
     if (adminUser) {
       await logAdminAction({
         adminUserId: adminUser.id,
