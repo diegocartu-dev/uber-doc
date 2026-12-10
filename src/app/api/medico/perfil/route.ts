@@ -88,9 +88,13 @@ export async function POST(req: NextRequest) {
       .update(updates)
       .eq("user_id", user.id);
 
-    // Un celular NUEVO levanta el bloqueo por WhatsApp inválido (08/10/2026): si
-    // el número nuevo tampoco recibe, el próximo aviso lo vuelve a bloquear.
-    if (!error && actual?.id && updates.celular_personal && updates.celular_personal !== actual.celular_personal) {
+    // Guardar el celular levanta el bloqueo por WhatsApp inválido (08/10/2026),
+    // aunque sea el MISMO número (10/12): el caso real fue un profesional que
+    // activó WhatsApp en el número que ya tenía cargado, y el panel le decía
+    // "actualizá tu celular en Mi perfil y volvés a estar disponible" sin que
+    // eso pudiera pasar nunca. Si el número sigue sin recibir, el próximo aviso
+    // lo vuelve a bloquear y el paciente que esperaba queda libre en el momento.
+    if (!error && actual?.id && updates.celular_personal) {
       await levantarBloqueoWhatsApp(actual.id, "cambio_celular").catch(() => false);
     }
 
