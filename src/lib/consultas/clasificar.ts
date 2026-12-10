@@ -57,6 +57,12 @@ export const MOTIVO = {
    * cancelaba a mano, quedando como responsable de una caída que no era suya.
    */
   SIN_PAGO_PLAZO: "sin_pago_plazo",
+  /**
+   * WhatsApp rechazó el número del profesional y el pedido se liberó en el
+   * momento, sin esperar el plazo (09/12/2026, `liberarPedidoSinAviso`). Sigue
+   * siendo "nadie la aceptó"; el motivo separa la causa de la falta de oferta.
+   */
+  AVISO_NO_LLEGA: "aviso_no_llega",
 } as const;
 
 export type Motivo = (typeof MOTIVO)[keyof typeof MOTIVO];

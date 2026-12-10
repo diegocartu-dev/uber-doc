@@ -18,6 +18,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { sendDoctoAlert } from "@/lib/alertas";
 import { esDestinatarioInvalido, bloquearPorWhatsApp } from "@/lib/medicos/bloqueo-whatsapp";
 import { waitUntil } from "@vercel/functions";
+import { liberarPedidoSinAviso } from "@/lib/consultas/sin-respuesta";
 
 // Un aviso que NO llegó al profesional mientras un paciente espera es una
 // atención que se pierde en silencio (05/10/2026: un pedido murió a los 51 s
@@ -126,7 +127,13 @@ async function alNoLlegar(envio: Envio, status: string, errorCode: string | null
   if (envio.medico_id && esDestinatarioInvalido(errorCode)) {
     bloqueado = await bloquearPorWhatsApp(envio.medico_id, errorCode).catch(() => false);
   }
-  await avisarAlEquipoQueNoLlego(envio, status, errorCode, bloqueado);
+  // Su número no recibe WhatsApp: el pedido que lo esperaba no se va a enterar
+  // nunca. Se libera ya, no a los 10 minutos (9/12/2026).
+  let liberado = false;
+  if (envio.medico_id && envio.consulta_id && esDestinatarioInvalido(errorCode)) {
+    liberado = await liberarPedidoSinAviso(envio.consulta_id, envio.medico_id);
+  }
+  await avisarAlEquipoQueNoLlego(envio, status, errorCode, bloqueado, liberado);
 }
 
 /**
@@ -138,7 +145,8 @@ async function avisarAlEquipoQueNoLlego(
   envio: { medico_id: string | null; plantilla: string; consulta_id: string | null; turno_id: string | null },
   status: string,
   errorCode: string | null,
-  bloqueado = false
+  bloqueado = false,
+  liberado = false
 ): Promise<void> {
   try {
     const admin = createAdminClient();
@@ -152,7 +160,9 @@ async function avisarAlEquipoQueNoLlego(
     await sendDoctoAlert(
       `${urgente ? "🔴" : "🟠"} WhatsApp a ${quien} NO llegó (${status})`,
       `El aviso "${envio.plantilla}" a ${quien} volvió como "${status}"${errorCode ? ` (código Twilio ${errorCode})` : ""}.\n\n` +
-        (urgente
+        (liberado
+          ? "El paciente que lo esperaba quedó libre en el momento: su pantalla le ofrece otros profesionales. No hay que hacer nada con él.\n\n"
+          : urgente
           ? "Hay un paciente esperando y el profesional no se enteró por WhatsApp. Si figura disponible, conviene llamarlo o apagarlo desde el panel: mientras siga publicado, lo siguen eligiendo.\n\n"
           : "No es un paciente esperando ahora, pero este profesional no recibe nuestros WhatsApp: revisá su celular en la ficha.\n\n") +
         (bloqueado

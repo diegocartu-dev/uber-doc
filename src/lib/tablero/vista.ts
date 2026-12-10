@@ -35,6 +35,7 @@ export const MOTIVO_LAB: Record<string, string> = {
   cancelo_profesional: "El profesional canceló",
   cancelacion_admin: "Cancelada por Docto",
   sin_respuesta_plazo: "Venció el plazo sin respuesta",
+  aviso_no_llega: "El aviso al profesional no le puede llegar",
   // Aceptada por el profesional y sin pagar dentro del plazo (10/09/2026). Antes
   // este desenlace se veía como "El profesional canceló", porque era él quien
   // apretaba el botón después de esperar: la caída quedaba a su nombre.
