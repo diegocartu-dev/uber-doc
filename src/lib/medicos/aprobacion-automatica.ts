@@ -120,6 +120,8 @@ interface Dependencias {
   enviarBienvenida: (medicoId: string) => Promise<boolean>;
   /** Aviso al equipo: solo cuando un paso de la aprobación falla. */
   avisarEquipo: (asunto: string, texto: string) => Promise<void>;
+  /** WhatsApp de prueba del número (09/12). Opcional: las pruebas no lo pasan. */
+  probarNumeroWhatsApp?: (medicoId: string) => Promise<boolean>;
 }
 
 const DEPENDENCIAS: Dependencias = {
@@ -130,6 +132,10 @@ const DEPENDENCIAS: Dependencias = {
   avisarEquipo: async (asunto, texto) => {
     const { sendDoctoAlert } = await import("@/lib/alertas");
     await sendDoctoAlert(asunto, texto);
+  },
+  probarNumeroWhatsApp: async (medicoId) => {
+    const { avisarNumeroDeAvisosWhatsApp } = await import("@/lib/whatsapp");
+    return avisarNumeroDeAvisosWhatsApp(medicoId);
   },
 };
 
@@ -222,6 +228,9 @@ export async function aprobarSiCorresponde(
     // pero es un proceso que falló y acá no hay nadie mirando: suena.
     let bienvenida = false;
     if (!acciones.includes(ACCION_APROBAR)) {
+      // El WhatsApp de prueba del número (09/12): si WhatsApp lo rechaza, el
+      // profesional queda bloqueado antes de que lo elija un paciente.
+      await deps.probarNumeroWhatsApp?.(medicoId).catch(() => false);
       try {
         bienvenida = await deps.enviarBienvenida(medicoId);
       } catch (e) {
