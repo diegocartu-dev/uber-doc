@@ -5,6 +5,8 @@ import { verificarAdmin, getAdminUser } from "@/lib/admin-auth";
 import { logAdminAction, ADMIN_ACTIONS } from "@/lib/admin-audit";
 import { validarMedicoREFEPS } from "@/lib/refeps/validar";
 import { enviarEmailMedicoAprobado } from "@/lib/email";
+import { avisarNumeroDeAvisosWhatsApp } from "@/lib/whatsapp";
+import { esInstitucional } from "@/lib/instancia";
 import { camposFaltantesMedico } from "@/lib/perfil-medico";
 import { derivarJurisdicciones, normalizarJurisdiccion } from "@/lib/jurisdicciones";
 import { diagnosticoSinPisar } from "@/lib/refeps/persistir-diagnostico";
@@ -249,7 +251,12 @@ export async function PATCH(req: NextRequest) {
     }
     // Email de bienvenida al médico recién aprobado (founder). No bloquea ni
     // rompe la aprobación: la función captura sus propios errores.
-    if (!yaEstuvoAprobado) await enviarEmailMedicoAprobado(medicoId);
+    if (!yaEstuvoAprobado) {
+      await enviarEmailMedicoAprobado(medicoId);
+      // WhatsApp de prueba del número (09/12): si lo rechaza, queda bloqueado
+      // antes de que lo elija un paciente. No lanza.
+      if (!esInstitucional()) await avisarNumeroDeAvisosWhatsApp(medicoId);
+    }
     return NextResponse.json({ ok: true, estado: "aprobado" });
   }
 

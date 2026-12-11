@@ -56,6 +56,7 @@ export const PLANTILLA_PACIENTE_ESPERANDO = "HX8023671239ec07bdd66e6e238438b81b"
 // apruebe, Twilio rechaza el envío y queda registrado como error_twilio.
 export const PLANTILLA_TURNO_RESERVADO = "HXa46c1e245149f4c4a0fca4e94c85ea96"; // docto_turno_reservado_v1
 export const PLANTILLA_TURNO_15MIN = "HXc46a7a0f525a06e7f0236f76e468552e"; // docto_turno_15min_v1
+export const PLANTILLA_NUMERO_AVISOS = "HX3fdf07a4e0748498387916719107c896"; // docto_numero_avisos_v1 (al aprobar al profesional; Meta la aprobó el 11/12/2026)
 export const PLANTILLA_PACIENTE_ACEPTADA = "HX92655588afc1443f60850e50b5a45828"; // docto_paciente_aceptada_v2 (al PACIENTE, 10/09/2026)
 
 // No reenviar "paciente esperando" al mismo médico dentro de esta ventana. Cubre dos
@@ -633,4 +634,68 @@ export function fechaTurnoParaAviso(fechaISO: string, ahora: Date = new Date()):
   const d = new Date(fechaISO + "T12:00:00-03:00");
   const dias = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
   return `${dias[d.getUTCDay()]} ${d.getUTCDate()}/${d.getUTCMonth() + 1}`;
+}
+
+/**
+ * Prueba del número al aprobar al profesional (Diego, 09/12/2026). Una sola vez
+ * por profesional, con la plantilla `docto_numero_avisos_v1` (texto aprobado por
+ * Diego): «Hola {{1}}, este es el número donde vas a recibir los avisos de
+ * Docto: cuando un paciente te pida una consulta o reserve un turno, te
+ * escribimos acá.» Si WhatsApp rechaza el número, el StatusCallback
+ * (/api/twilio/status) bloquea al profesional ANTES de que lo elija un paciente
+ * (`bloqueo-whatsapp.ts`). No lanza nunca: no puede frenar una aprobación.
+ */
+export async function avisarNumeroDeAvisosWhatsApp(medicoId: string): Promise<boolean> {
+  const PLANTILLA = "numero_avisos";
+  const ctx: ContextoEnvio = { disparador: "aprobacion" };
+  try {
+    if (!(await flagWhatsappOn())) {
+      registrarEnvio({ medicoId, plantilla: PLANTILLA, resultado: "flag_apagado", ctx });
+      return false;
+    }
+    if (!configurado()) {
+      registrarEnvio({ medicoId, plantilla: PLANTILLA, resultado: "sin_credenciales", ctx });
+      return false;
+    }
+    const supabase = createAdminClient();
+    // Una vez por profesional, cualquiera haya sido el resultado de Twilio.
+    const { data: previos, error: errPrevios } = await supabase
+      .from("whatsapp_envios")
+      .select("id")
+      .eq("medico_id", medicoId)
+      .eq("plantilla", PLANTILLA)
+      .in("resultado", ["enviado", "error_twilio", "sin_celular"])
+      .limit(1);
+    if (errPrevios || (previos && previos.length > 0)) return false;
+
+    const { data: medico } = await supabase
+      .from("medicos")
+      .select("nombre_completo, celular_personal")
+      .eq("id", medicoId)
+      .maybeSingle();
+    if (!medico) return false;
+    const toE164 = normalizarTelefonoAR(medico.celular_personal);
+    if (!toE164) {
+      registrarEnvio({ medicoId, plantilla: PLANTILLA, resultado: "sin_celular", ctx });
+      return false;
+    }
+    if (await esCuentaDePrueba({ medicoId })) {
+      registrarEnvio({ medicoId, plantilla: PLANTILLA, resultado: "cuenta_test", ctx });
+      return false;
+    }
+    const contentSid = process.env.TWILIO_CONTENT_SID_NUMERO_AVISOS || PLANTILLA_NUMERO_AVISOS;
+    const r = await enviarTwilioDetallado(toE164, contentSid, { "1": primerNombre(medico.nombre_completo) });
+    registrarEnvio({
+      medicoId,
+      plantilla: PLANTILLA,
+      resultado: r.ok ? "enviado" : "error_twilio",
+      ctx,
+      twilioSid: r.sid,
+      twilioErrorCode: r.errorCode,
+    });
+    return r.ok;
+  } catch (e) {
+    console.error("[whatsapp] prueba del número al aprobar:", e instanceof Error ? e.message : String(e));
+    return false;
+  }
 }

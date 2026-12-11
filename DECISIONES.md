@@ -53,8 +53,6 @@ Detalle y por qué de cada uno: `~/EMPRESA SE MARKETING/reportes/2026-10-12-pend
 
 ## 2. Aprobado y sin implementar (no espera decisión: espera trabajo)
 
-- **Probar el WhatsApp del profesional al aprobarlo (Diego, 09/12).** Plantilla `docto_numero_avisos_v1` (UTILITY, texto aprobado por Diego el 09/12) pedida a Meta el 09/12 desde Twilio (`HX3fdf07a4e0748498387916719107c896`). Cuando Meta la apruebe: mandarla una vez al quedar aprobado el profesional (a mano o por la aprobación automática), registrada en `whatsapp_envios`. Si WhatsApp rechaza el número, el bloqueo que ya existe (`bloqueo-whatsapp.ts`) lo frena antes de que lo elija un paciente. Caso que lo originó: 09/12 en §5.
-
 - **Plan de consultas efectivas** (`docs/sprints/2026-10-05-plan-consultas-efectivas.md`, decisiones del 05/10):
   - **D1 Presencia:** 15 min sin señal → WhatsApp "¿Seguís disponible?"; sin respuesta → disponibilidad apagada.
   - **D2 Llamada** automática al profesional a los 5 min de un pedido sin respuesta.
@@ -112,6 +110,8 @@ Detalle y por qué de cada uno: `~/EMPRESA SE MARKETING/reportes/2026-10-12-pend
 - **13/11 — Revisión del cambio de matrícula (#590), fuera de su alcance:** un documento emitido y todavía sin sello imprime la matrícula viva (si la matrícula cambia antes del sello, sale con la nueva); la ruta del panel de médicos escribe el DNI del profesional en un `console.log`; la matrícula provincial se imprime sin la provincia; `usar_matricula_refeps` tiene su propia copia de la selección (podría usar `elegirDeRefeps`).
 
 ## 5. Decisiones vigentes — índice
+
+- **11/12 — Al aprobar a un profesional se le prueba el número por WhatsApp.** Pedido de Diego el 09/12 ("Sí, pedíla"), Meta aprobó la plantilla `docto_numero_avisos_v1` el 11/12. Se manda una sola vez por profesional, en la primera aprobación, manual o automática (`avisarNumeroDeAvisosWhatsApp` en `src/lib/whatsapp.ts`; solo B2C; nunca a cuentas de prueba), y queda en `whatsapp_envios` (`plantilla = numero_avisos`, `disparador = aprobacion`). Si WhatsApp rechaza el número, el bloqueo que ya existe lo saca de la clínica antes de que lo elija un paciente. No se manda a los ya aprobados.
 
 - **10/12 — Guardar el celular levanta el bloqueo por WhatsApp aunque sea el mismo número.** Un profesional bloqueado porque su número no tenía WhatsApp lo activó en ese mismo número; el panel le decía que actualizara el celular en Mi perfil para volver a estar disponible, pero el bloqueo solo se levantaba con un número distinto y no tenía salida (escribió tres veces a soporte). Ahora cualquier guardado del celular lo levanta (`src/app/api/medico/perfil/route.ts`); si el número sigue sin recibir, el próximo aviso lo vuelve a bloquear y el paciente queda libre en el momento (09/12).
 

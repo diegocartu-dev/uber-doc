@@ -366,3 +366,18 @@ test("a la rechazada por el equipo no la toca", async () => {
 test("el plazo de identidad mira la misma palabra de aprobación que escribe el panel", () => {
   assert.equal(ACCION_APROBAR_EN_LOG, ACCION_APROBAR);
 });
+
+test("al aprobar por primera vez prueba el número por WhatsApp; al re-aprobar, no; si falla, no frena", async () => {
+  for (const [historial, esperado] of [[[], ["m1"]], [[ACCION_APROBAR], []]] as const) {
+    const { cliente } = baseFalsa({ ...EN_VERDE }, { historial: [...historial] });
+    const probados: string[] = [];
+    const { deps } = conBienvenida();
+    const r = await aprobarSiCorresponde(cliente, "m1", { ...deps, probarNumeroWhatsApp: async (id: string) => { probados.push(id); return true; } });
+    assert.equal(r.aprobado, true);
+    assert.deepEqual(probados, esperado);
+  }
+  const { cliente } = baseFalsa({ ...EN_VERDE });
+  const { deps } = conBienvenida();
+  const r = await aprobarSiCorresponde(cliente, "m1", { ...deps, probarNumeroWhatsApp: async () => { throw new Error("twilio caído"); } });
+  assert.deepEqual(r, { aprobado: true, bienvenida: true });
+});
