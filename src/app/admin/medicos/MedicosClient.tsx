@@ -669,6 +669,22 @@ function BloqueIdentidad({ medico: m, gateActiva }: { medico: Medico; gateActiva
   // → necesita acción del ADMIN, nadie más lo va a resolver (caso Williana 20/07).
   // Sin motivo = revisión REAL de Didit → el profesional la hace de nuevo (16/11/2026).
   if (m.didit_status === "In Review" || m.didit_status === "Resubmitted") {
+    // El documento no es el DNI de la ficha (30/11/2026): lo repite el
+    // profesional, no lo revisa el equipo (`pasoIdentidad`). Este cartel seguía
+    // pidiéndole la revisión al equipo (14/12/2026).
+    if (m.identidad_revision_motivo === MOTIVO_DNI_NO_COINCIDE) {
+      return (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <div className="flex items-center gap-2 text-sm font-medium text-amber-800">
+            <Clock size={16} /> Tiene que repetir la verificación con su DNI
+          </div>
+          <p className="mt-1 text-xs text-amber-700">
+            La hizo con un documento cuyo número no es el DNI de la ficha (por ejemplo, uno extranjero). No tenés
+            que hacer nada: Docto se lo pide en su cuenta y por mail, y cuando la repite con su DNI argentino sigue solo.
+          </p>
+        </div>
+      );
+    }
     return m.identidad_revision_motivo ? (
       <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
         <div className="flex items-center gap-2 text-sm font-medium text-red-800">
@@ -676,9 +692,7 @@ function BloqueIdentidad({ medico: m, gateActiva }: { medico: Medico; gateActiva
         </div>
         <p className="mt-1 text-xs text-red-700">{m.identidad_revision_motivo}</p>
         <p className="mt-1 text-xs text-red-700">
-          {m.identidad_revision_motivo === MOTIVO_DNI_NO_COINCIDE
-            ? "Compará el DNI de la ficha con el del documento de la credencial. Si el de la ficha está mal tipeado, hay que corregirlo; el sistema vuelve a cruzar en su próxima pasada."
-            : m.identidad_revision_motivo === MOTIVO_SIN_PROFESIONAL_EN_REFEPS
+          {m.identidad_revision_motivo === MOTIVO_SIN_PROFESIONAL_EN_REFEPS
             ? "Para el DNI que verificó la biometría, REFEPS no tiene a ningún profesional: elegir una matrícula no lo resuelve. Revisá la credencial; puede ser un profesional que REFEPS todavía no tiene cargado."
             : "Este caso no se pudo resolver solo. Mirá la credencial y, si la matrícula correcta es una de las que REFEPS tiene para esta persona, elegila abajo con «Usar esta»: la identidad queda validada en el momento."}
         </p>

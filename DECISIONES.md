@@ -111,6 +111,8 @@ Detalle y por qué de cada uno: `~/EMPRESA SE MARKETING/reportes/2026-10-12-pend
 
 ## 5. Decisiones vigentes — índice
 
+- **14/12 — El panel ya no pide revisar al equipo cuando el documento no es el DNI de la ficha.** La regla del 30/11 dice que la verificación la repite el profesional; la ficha estaba bien ubicada en «Le falta un paso», pero su cartel seguía diciendo «Necesita TU revisión». Ahora dice que la tiene que repetir con su DNI. La regla no cambió (`MedicosClient.tsx`, `BloqueIdentidad`).
+
 - **11/12 — Al aprobar a un profesional se le prueba el número por WhatsApp.** Pedido de Diego el 09/12 ("Sí, pedíla"), Meta aprobó la plantilla `docto_numero_avisos_v1` el 11/12. Se manda una sola vez por profesional, en la primera aprobación, manual o automática (`avisarNumeroDeAvisosWhatsApp` en `src/lib/whatsapp.ts`; solo B2C; nunca a cuentas de prueba), y queda en `whatsapp_envios` (`plantilla = numero_avisos`, `disparador = aprobacion`). Si WhatsApp rechaza el número, el bloqueo que ya existe lo saca de la clínica antes de que lo elija un paciente. No se manda a los ya aprobados.
 
 - **10/12 — Guardar el celular levanta el bloqueo por WhatsApp aunque sea el mismo número.** Un profesional bloqueado porque su número no tenía WhatsApp lo activó en ese mismo número; el panel le decía que actualizara el celular en Mi perfil para volver a estar disponible, pero el bloqueo solo se levantaba con un número distinto y no tenía salida (escribió tres veces a soporte). Ahora cualquier guardado del celular lo levanta (`src/app/api/medico/perfil/route.ts`); si el número sigue sin recibir, el próximo aviso lo vuelve a bloquear y el paciente queda libre en el momento (09/12).
