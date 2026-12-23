@@ -92,8 +92,9 @@ export async function POST(req: NextRequest) {
     // aunque sea el MISMO número (10/12): el caso real fue un profesional que
     // activó WhatsApp en el número que ya tenía cargado, y el panel le decía
     // "actualizá tu celular en Mi perfil y volvés a estar disponible" sin que
-    // eso pudiera pasar nunca. Si el número sigue sin recibir, el próximo aviso
-    // lo vuelve a bloquear y el paciente que esperaba queda libre en el momento.
+    // eso pudiera pasar nunca. Al levantarlo se le manda una prueba: si el
+    // número sigue sin recibir, vuelve a quedar bloqueado antes de que lo elija
+    // un paciente (23/12).
     if (!error && actual?.id && updates.celular_personal) {
       await levantarBloqueoWhatsApp(actual.id, "cambio_celular").catch(() => false);
     }

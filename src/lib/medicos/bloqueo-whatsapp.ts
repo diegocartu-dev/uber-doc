@@ -10,10 +10,13 @@
 //   inmediata se apaga y no se puede volver a prender. Se guardan los valores
 //   previos de visibilidad para devolverlos tal cual.
 // · Se levanta solo cuando el profesional (o el equipo) cambia el celular. Si
-//   el número nuevo también falla, el próximo aviso lo vuelve a bloquear.
+//   el número nuevo también falla, el próximo aviso lo vuelve a bloquear. Ese
+//   próximo aviso es una prueba que sale en el momento de levantarlo
+//   (23/12/2026), no el pedido de un paciente.
 // · Solo el servidor toca esto (service role). Nunca bloquea cuentas de prueba.
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { esInstitucional } from "@/lib/instancia";
 
 /**
  * Códigos de Twilio que dicen "este número no puede recibir WhatsApp":
@@ -72,9 +75,30 @@ export async function bloquearPorWhatsApp(medicoId: string, codigo: string | nul
   return true;
 }
 
-/** Levanta el bloqueo y devuelve la visibilidad que tenía antes. Devuelve true si había uno. */
-export async function levantarBloqueoWhatsApp(medicoId: string, por: "cambio_celular" | "admin"): Promise<boolean> {
-  const admin = createAdminClient();
+type DepsLevantar = {
+  admin?: ReturnType<typeof createAdminClient>;
+  probarNumero?: (medicoId: string) => Promise<unknown>;
+};
+
+/** Manda la prueba del número (plantilla ya aprobada). Solo B2C, como al aprobar. */
+async function probarNumeroPorWhatsApp(medicoId: string): Promise<void> {
+  if (esInstitucional()) return;
+  const { avisarNumeroDeAvisosWhatsApp } = await import("@/lib/whatsapp");
+  await avisarNumeroDeAvisosWhatsApp(medicoId, "bloqueo_levantado");
+}
+
+/**
+ * Levanta el bloqueo, devuelve la visibilidad que tenía antes y prueba el número
+ * en el momento: si WhatsApp lo rechaza, vuelve a quedar bloqueado en segundos y
+ * no cuando un paciente ya lo eligió. Llamar con el celular ya guardado.
+ * Devuelve true si había un bloqueo.
+ */
+export async function levantarBloqueoWhatsApp(
+  medicoId: string,
+  por: "cambio_celular" | "admin",
+  deps: DepsLevantar = {},
+): Promise<boolean> {
+  const admin = deps.admin ?? createAdminClient();
   const { data: b } = await admin
     .from("medicos_bloqueos")
     .update({ levantado_at: new Date().toISOString(), levantado_por: por })
@@ -92,5 +116,6 @@ export async function levantarBloqueoWhatsApp(medicoId: string, por: "cambio_cel
       visible_consultorio_particular: previo.visible_consultorio_particular ?? true,
     })
     .eq("id", medicoId);
+  await (deps.probarNumero ?? probarNumeroPorWhatsApp)(medicoId).catch(() => {});
   return true;
 }

@@ -140,8 +140,8 @@ function registrarEnvio(params: {
   ctx?: ContextoEnvio;
   twilioSid?: string | null;
   twilioErrorCode?: string | null;
-}): void {
-  void (async () => {
+}): Promise<void> {
+  return (async () => {
     const admin = createAdminClient();
     await admin.from("whatsapp_envios").insert({
       medico_id: params.medicoId ?? null,
@@ -637,17 +637,22 @@ export function fechaTurnoParaAviso(fechaISO: string, ahora: Date = new Date()):
 }
 
 /**
- * Prueba del número al aprobar al profesional (Diego, 09/12/2026). Una sola vez
- * por profesional, con la plantilla `docto_numero_avisos_v1` (texto aprobado por
+ * Prueba del número al aprobar al profesional (Diego, 09/12/2026), una sola vez
+ * por profesional, y cada vez que se le levanta el bloqueo por WhatsApp
+ * (23/12/2026: guardar el mismo número lo levantaba, nadie lo probaba y el
+ * rechazo volvía a aparecer con un paciente esperando). Con la plantilla `docto_numero_avisos_v1` (texto aprobado por
  * Diego): «Hola {{1}}, este es el número donde vas a recibir los avisos de
  * Docto: cuando un paciente te pida una consulta o reserve un turno, te
  * escribimos acá.» Si WhatsApp rechaza el número, el StatusCallback
  * (/api/twilio/status) bloquea al profesional ANTES de que lo elija un paciente
  * (`bloqueo-whatsapp.ts`). No lanza nunca: no puede frenar una aprobación.
  */
-export async function avisarNumeroDeAvisosWhatsApp(medicoId: string): Promise<boolean> {
+export async function avisarNumeroDeAvisosWhatsApp(
+  medicoId: string,
+  disparador: "aprobacion" | "bloqueo_levantado" = "aprobacion",
+): Promise<boolean> {
   const PLANTILLA = "numero_avisos";
-  const ctx: ContextoEnvio = { disparador: "aprobacion" };
+  const ctx: ContextoEnvio = { disparador };
   try {
     if (!(await flagWhatsappOn())) {
       registrarEnvio({ medicoId, plantilla: PLANTILLA, resultado: "flag_apagado", ctx });
@@ -658,15 +663,19 @@ export async function avisarNumeroDeAvisosWhatsApp(medicoId: string): Promise<bo
       return false;
     }
     const supabase = createAdminClient();
-    // Una vez por profesional, cualquiera haya sido el resultado de Twilio.
-    const { data: previos, error: errPrevios } = await supabase
-      .from("whatsapp_envios")
-      .select("id")
-      .eq("medico_id", medicoId)
-      .eq("plantilla", PLANTILLA)
-      .in("resultado", ["enviado", "error_twilio", "sin_celular"])
-      .limit(1);
-    if (errPrevios || (previos && previos.length > 0)) return false;
+    // Al aprobar, una vez por profesional, cualquiera haya sido el resultado de
+    // Twilio. Al levantar un bloqueo se prueba siempre: el rechazo anterior es
+    // justo lo que hay que volver a comprobar.
+    if (disparador === "aprobacion") {
+      const { data: previos, error: errPrevios } = await supabase
+        .from("whatsapp_envios")
+        .select("id")
+        .eq("medico_id", medicoId)
+        .eq("plantilla", PLANTILLA)
+        .in("resultado", ["enviado", "error_twilio", "sin_celular"])
+        .limit(1);
+      if (errPrevios || (previos && previos.length > 0)) return false;
+    }
 
     const { data: medico } = await supabase
       .from("medicos")
@@ -685,7 +694,9 @@ export async function avisarNumeroDeAvisosWhatsApp(medicoId: string): Promise<bo
     }
     const contentSid = process.env.TWILIO_CONTENT_SID_NUMERO_AVISOS || PLANTILLA_NUMERO_AVISOS;
     const r = await enviarTwilioDetallado(toE164, contentSid, { "1": primerNombre(medico.nombre_completo) });
-    registrarEnvio({
+    // Se espera el registro: sin esa fila, el rechazo de Twilio no encuentra a
+    // quién bloquear.
+    await registrarEnvio({
       medicoId,
       plantilla: PLANTILLA,
       resultado: r.ok ? "enviado" : "error_twilio",
